@@ -1,3 +1,4 @@
+import { CHANCE_CARDS, COMMUNITY_CARDS } from './cards'
 import {
   createInitialState,
   createPlayer,
@@ -236,9 +237,14 @@ describe('handleSquareLanding', () => {
     expect(result.freeParking).toBe(300)
   })
 
+  // Deck order is random, so pin the top card to keep these tests deterministic
+  const plainCard = (deck: typeof CHANCE_CARDS) => deck.find(c => c.effect.type === 'collect')!
+  const jailFreeCard = (deck: typeof CHANCE_CARDS) => deck.find(c => c.effect.type === 'get_out_of_jail_free')!
+
   test('Chance square draws a card', () => {
     const state = makeState({
       players: [makePlayer('p1', { position: 7 }), makePlayer('p2')],
+      chanceCards: [plainCard(CHANCE_CARDS)],
     })
     const result = handleSquareLanding(state)
     // A card should have been drawn (discard pile grows)
@@ -248,9 +254,20 @@ describe('handleSquareLanding', () => {
   test('Community Chest draws a card', () => {
     const state = makeState({
       players: [makePlayer('p1', { position: 2 }), makePlayer('p2')],
+      communityCards: [plainCard(COMMUNITY_CARDS)],
     })
     const result = handleSquareLanding(state)
     expect(result.communityDiscardPile.length).toBe(1)
+  })
+
+  test('Get Out of Jail Free is held by the player, not discarded', () => {
+    const state = makeState({
+      players: [makePlayer('p1', { position: 2 }), makePlayer('p2')],
+      communityCards: [jailFreeCard(COMMUNITY_CARDS)],
+    })
+    const result = handleSquareLanding(state)
+    expect(result.communityDiscardPile.length).toBe(0)
+    expect(result.players[0].getOutOfJailCards).toBe(1)
   })
 })
 
@@ -638,7 +655,10 @@ describe('drawCard', () => {
   })
 
   test('moves card to discard pile', () => {
-    const state = makeState()
+    const base = makeState()
+    // Pin a non-jail-card on top: Get Out of Jail Free is held, never discarded
+    const top = base.chanceCards.find(c => c.effect.type === 'collect')!
+    const state = { ...base, chanceCards: [top, ...base.chanceCards.filter(c => c !== top)] }
     const { state: s } = drawCard(state, 'chance')
     expect(s.chanceDiscardPile).toHaveLength(1)
     expect(s.chanceCards).toHaveLength(15)
