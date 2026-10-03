@@ -14,6 +14,8 @@ interface TradeModalProps {
   open: boolean
   onClose: () => void
   onAct: (playerId: string, action: GameAction) => boolean
+  // Online play: only the recipient may respond and only the proposer may withdraw. Omitted = hot-seat.
+  viewerId?: string
 }
 
 type Side = TradeOffer['giving']
@@ -26,7 +28,7 @@ function describe(state: GameState, side: Side): string {
   return parts.length ? parts.join(', ') : 'nothing'
 }
 
-export function TradeModal({ state, proposerId, open, onClose, onAct }: TradeModalProps) {
+export function TradeModal({ state, proposerId, open, onClose, onAct, viewerId }: TradeModalProps) {
   const trade = state.activeTrade
   const others = state.players.filter(p => p.id !== proposerId && !p.isBankrupt)
   const [toId, setToId] = useState<string | null>(null)
@@ -43,15 +45,24 @@ export function TradeModal({ state, proposerId, open, onClose, onAct }: TradeMod
           <p><span className="text-cosmic-ion">{to.name} gives:</span> <span className="text-white">{describe(state, trade.receiving)}</span></p>
         </div>
         <div className="mt-6 grid grid-cols-3 gap-2">
-          <CosmicButton variant="plasma" size="sm" onClick={() => onAct(to.id, { type: 'RESPOND_TO_TRADE', tradeId: trade.id, response: 'accept' })}>
-            {to.name} accepts
-          </CosmicButton>
-          <CosmicButton variant="danger" size="sm" onClick={() => onAct(to.id, { type: 'RESPOND_TO_TRADE', tradeId: trade.id, response: 'reject' })}>
-            Rejects
-          </CosmicButton>
-          <CosmicButton variant="ghost" size="sm" onClick={() => onAct(from.id, { type: 'CANCEL_TRADE' })}>
-            Withdraw
-          </CosmicButton>
+          {(viewerId === undefined || viewerId === to.id) && (
+            <>
+              <CosmicButton variant="plasma" size="sm" onClick={() => onAct(to.id, { type: 'RESPOND_TO_TRADE', tradeId: trade.id, response: 'accept' })}>
+                {viewerId === undefined ? `${to.name} accepts` : 'Accept'}
+              </CosmicButton>
+              <CosmicButton variant="danger" size="sm" onClick={() => onAct(to.id, { type: 'RESPOND_TO_TRADE', tradeId: trade.id, response: 'reject' })}>
+                {viewerId === undefined ? 'Rejects' : 'Reject'}
+              </CosmicButton>
+            </>
+          )}
+          {(viewerId === undefined || viewerId === from.id) && (
+            <CosmicButton variant="ghost" size="sm" onClick={() => onAct(from.id, { type: 'CANCEL_TRADE' })}>
+              Withdraw
+            </CosmicButton>
+          )}
+          {viewerId !== undefined && viewerId !== to.id && viewerId !== from.id && (
+            <p className="col-span-3 text-center font-mono text-xs text-slate-500">Waiting for {to.name} to answer</p>
+          )}
         </div>
       </CosmicModal>
     )

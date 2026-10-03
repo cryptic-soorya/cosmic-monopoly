@@ -27,8 +27,8 @@ export default class GameRoom implements Party.Server {
     if (this.gameState?.players.some(p => p.id === conn.id)) {
       this.gameState = setConnected(this.gameState, conn.id, true)
       this.broadcastState()
-    } else if (this.gameState) {
-      this.send(conn, { type: 'GAME_STATE', state: this.gameState })
+    } else {
+      this.sendState(conn)
     }
   }
 
@@ -77,8 +77,7 @@ export default class GameRoom implements Party.Server {
       case 'CHAT':
         return this.handleChat(msg.message, sender)
       case 'REQUEST_STATE':
-        if (this.gameState) this.send(sender, { type: 'GAME_STATE', state: this.gameState })
-        return
+        return this.sendState(sender)
       default:
         this.send(sender, { type: 'ERROR', message: 'Unknown message type' })
     }
@@ -122,6 +121,10 @@ export default class GameRoom implements Party.Server {
     const current = this.gameState.players[this.gameState.currentPlayerIndex]
     if (!current.isBot) return
     // Bot turns are computed server-side via src/game/bot in Phase 3
+  }
+
+  private sendState(conn: Party.Connection) {
+    this.send(conn, this.gameState ? { type: 'GAME_STATE', state: this.gameState } : { type: 'ROOM_EMPTY' })
   }
 
   // Full-state broadcast. With no game yet (everyone left) clients get nothing to render, which is fine.

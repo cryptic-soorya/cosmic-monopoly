@@ -11,9 +11,10 @@ import { GROUP_BG, fmtMoney, netWorth, playerStyle } from './theme'
 interface PlayerRailProps {
   state: GameState
   onSelectSquare: (squareIndex: number) => void
+  viewerId?: string // online play: marks the viewer's own panel
 }
 
-export function PlayerRail({ state, onSelectSquare }: PlayerRailProps) {
+export function PlayerRail({ state, onSelectSquare, viewerId }: PlayerRailProps) {
   return (
     <div className="flex flex-col gap-3">
       {state.players.map((player, index) => {
@@ -31,10 +32,11 @@ export function PlayerRail({ state, onSelectSquare }: PlayerRailProps) {
             <header className="flex items-center gap-3">
               <TokenOrb player={player} index={index} size="md" active={isCurrent} />
               <div className="min-w-0 flex-1">
-                <p className={cn('truncate font-display text-xs font-bold uppercase tracking-widest', style.text)}>{player.name}</p>
+                <p className={cn('truncate font-display text-xs font-bold uppercase tracking-widest', style.text)}>{player.name}{player.id === viewerId && <span className="ml-2 text-[9px] text-slate-500">(you)</span>}</p>
                 <Money value={player.cash} className="font-mono text-base font-bold text-white" />
               </div>
               <div className="flex flex-col items-end gap-1">
+                {!player.connected && !player.isBot && !player.isBankrupt && <Badge tone="danger">Offline</Badge>}
                 {player.isBankrupt && <Badge tone="danger">Collapsed</Badge>}
                 {player.inJail && <Badge tone="danger">Jailed</Badge>}
                 {player.getOutOfJailCards > 0 && <Badge tone="plasma">{`Escape ×${player.getOutOfJailCards}`}</Badge>}

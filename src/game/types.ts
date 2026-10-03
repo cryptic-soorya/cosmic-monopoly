@@ -242,6 +242,7 @@ export type ActionResult =
 
 export type ServerMessage =
   | { type: 'GAME_STATE'; state: GameState }
+  | { type: 'ROOM_EMPTY' } // sent instead of GAME_STATE when nobody has created this room yet
   | { type: 'ACTION_RESULT'; action: GameAction; newState: GameState }
   | { type: 'CHAT'; playerId: string; message: string }
   | { type: 'ERROR'; message: string }

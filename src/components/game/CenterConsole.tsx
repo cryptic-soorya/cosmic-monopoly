@@ -14,8 +14,9 @@ import { fmtMoney, playerStyle } from './theme'
 interface CenterConsoleProps {
   state: GameState
   legal: GameAction[]
-  forcedDice: [number, number] | null
-  onForcedDice: (dice: [number, number] | null) => void
+  // Debug-only dice override; omit both to hide the control (online play)
+  forcedDice?: [number, number] | null
+  onForcedDice?: (dice: [number, number] | null) => void
   onAct: (action: GameAction) => void
 }
 
@@ -138,6 +139,7 @@ export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct }:
 
       <div className="flex w-full items-end justify-between gap-2">
         <p className="min-w-0 truncate text-left font-mono text-[10px] text-slate-500">{lastEvent?.message ?? 'Awaiting first move'}</p>
+        {onForcedDice && (
         <label className="flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-slate-500">
           Dice
           <select
@@ -155,6 +157,7 @@ export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct }:
             )))}
           </select>
         </label>
+        )}
       </div>
     </div>
   )

@@ -1,3 +1,5 @@
+import Link from 'next/link'
+
 // Deterministic so server and client render identically (no hydration mismatch)
 const STARS = Array.from({ length: 80 }, (_, i) => ({
   size: 1 + (i % 3) * 0.75,
@@ -45,12 +47,13 @@ export default function Home() {
         </p>
 
         <div className="mt-6 flex flex-col sm:flex-row gap-4">
-          <button
+          <Link
+            href="/lobby"
             className="px-8 py-3 bg-[#8b5cf6] text-white text-sm tracking-widest uppercase rounded-lg shadow-[0_0_20px_rgba(139,92,246,0.4)] hover:shadow-[0_0_30px_rgba(139,92,246,0.7)] transition-shadow font-semibold"
             style={{ fontFamily: "var(--font-orbitron, 'Orbitron', monospace)" }}
           >
             Play Now
-          </button>
+          </Link>
           <button
             className="px-8 py-3 border border-[rgba(139,92,246,0.5)] text-[#8b5cf6] text-sm tracking-widest uppercase rounded-lg hover:border-[rgba(139,92,246,0.9)] transition-colors"
             style={{ fontFamily: "var(--font-orbitron, 'Orbitron', monospace)" }}

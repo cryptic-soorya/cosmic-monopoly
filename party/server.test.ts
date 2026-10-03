@@ -54,6 +54,11 @@ describe('GameRoom lobby', () => {
     expect(state(t).players[0].id).toBe('alice')
   })
 
+  it('tells a connection to an empty room that it is empty, so clients can stop waiting', () => {
+    const t = setup()
+    expect(t.connect('alice').last('ROOM_EMPTY')).toBeDefined()
+  })
+
   it('a late connection receives the current state', () => {
     const t = setup()
     const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })

@@ -30,6 +30,7 @@ interface JoinProfile {
 export function usePartykit(roomId: string) {
   const socketRef = useRef<PartySocket | null>(null)
   const setState = useGameStore(s => s.setState)
+  const markSynced = useGameStore(s => s.markSynced)
   const setSelfId = useGameStore(s => s.setSelfId)
   const setConnected = useGameStore(s => s.setConnected)
   const addChatMessage = useGameStore(s => s.addChatMessage)
@@ -60,6 +61,9 @@ export function usePartykit(roomId: string) {
         case 'GAME_STATE':
           setState(msg.state)
           break
+        case 'ROOM_EMPTY':
+          markSynced()
+          break
         case 'ACTION_RESULT':
           setState(msg.newState)
           break
@@ -76,7 +80,7 @@ export function usePartykit(roomId: string) {
       socket.close()
       socketRef.current = null
     }
-  }, [roomId, setState, setSelfId, setConnected, addChatMessage, setError])
+  }, [roomId, setState, markSynced, setSelfId, setConnected, addChatMessage, setError])
 
   const send = useCallback((msg: ClientMessage) => {
     socketRef.current?.send(JSON.stringify(msg))
@@ -117,7 +121,6 @@ export function usePartykit(roomId: string) {
   }, [send])
 
   const isConnected = useGameStore(s => s.isConnected)
-  const players = useGameStore(s => s.state?.players ?? [])
 
-  return { isConnected, players, join, leave, configure, addBot, removePlayer, startGame, sendAction, sendChat }
+  return { isConnected, join, leave, configure, addBot, removePlayer, startGame, sendAction, sendChat }
 }

@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useGameStore } from '@/store/gameStore'
 import { CosmicButton } from '@/components/ui/CosmicButton'
+import { Chip } from '@/components/ui/Chip'
 import { cn } from '@/lib/cn'
 import { playerStyle } from './theme'
 
@@ -83,21 +84,5 @@ export function SetupScreen() {
         </CosmicButton>
       </div>
     </main>
-  )
-}
-
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: string }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={on}
-      className={cn(
-        'rounded-lg border px-3 py-1.5 font-mono text-xs transition-all',
-        on ? 'border-cosmic-ion bg-cosmic-ion/15 text-white shadow-[var(--glow-ion)]' : 'border-[var(--cosmic-border)] text-slate-500 hover:text-slate-300',
-      )}
-    >
-      {children}
-    </button>
   )
 }

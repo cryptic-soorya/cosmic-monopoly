@@ -13,16 +13,20 @@ import { fmtMoney, playerIndexOf, playerStyle } from './theme'
 interface AuctionModalProps {
   state: GameState
   onAct: (playerId: string, action: GameAction) => boolean
+  // Online play: the viewer can only bid as themselves. Omitted = hot-seat (pick any bidder).
+  viewerId?: string
 }
 
-export function AuctionModal({ state, onAct }: AuctionModalProps) {
+export function AuctionModal({ state, onAct, viewerId }: AuctionModalProps) {
   const auction = state.activeAuction
   const [bidderId, setBidderId] = useState<string | null>(null)
   const [custom, setCustom] = useState('')
   if (!auction) return null
 
   const asset = getAsset(state, auction.squareId)
-  const bidder = state.players.find(p => p.id === (bidderId ?? auction.participants[0])) ?? state.players[0]
+  const online = viewerId !== undefined
+  const bidder = state.players.find(p => p.id === (online ? viewerId : (bidderId ?? auction.participants[0]))) ?? state.players[0]
+  const canBid = !online || auction.participants.includes(viewerId)
   const leaderIdx = playerIndexOf(state, auction.currentBidderId)
   const leader = leaderIdx >= 0 ? state.players[leaderIdx] : null
   const isLeader = auction.currentBidderId === bidder.id
@@ -30,7 +34,7 @@ export function AuctionModal({ state, onAct }: AuctionModalProps) {
   const bid = (amount: number) => onAct(bidder.id, { type: 'PLACE_BID', amount })
 
   return (
-    <CosmicModal title={asset?.name ?? 'Auction'} eyebrow="Live auction · hot-seat bidding">
+    <CosmicModal title={asset?.name ?? 'Auction'} eyebrow={online ? 'Live auction' : 'Live auction · hot-seat bidding'}>
       <div className="mb-5 text-center">
         <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-slate-500">Current bid</p>
         <Money value={auction.currentBid} className="font-mono text-5xl font-bold text-cosmic-star" />
@@ -39,8 +43,15 @@ export function AuctionModal({ state, onAct }: AuctionModalProps) {
         </p>
       </div>
 
-      <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.3em] text-slate-500">Bidding as</p>
-      <div className="mb-4 flex flex-wrap gap-2">
+      {!canBid && (
+        <p className="text-center font-mono text-xs text-slate-500">
+          {viewerId && state.players.some(p => p.id === viewerId) ? 'You passed — watching the bidding' : 'Watching the bidding'}
+        </p>
+      )}
+
+      {canBid && (<>
+      {!online && <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.3em] text-slate-500">Bidding as</p>}
+      <div className={cn('mb-4 flex flex-wrap gap-2', online && 'hidden')}>
         {auction.participants.map(id => {
           const idx = playerIndexOf(state, id)
           const p = state.players[idx]
@@ -94,8 +105,9 @@ export function AuctionModal({ state, onAct }: AuctionModalProps) {
         disabled={isLeader}
         onClick={() => onAct(bidder.id, { type: 'PASS_AUCTION' })}
       >
-        {bidder.name} passes
+        {online ? 'Pass' : `${bidder.name} passes`}
       </CosmicButton>
+      </>)}
     </CosmicModal>
   )
 }

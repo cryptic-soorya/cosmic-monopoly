@@ -17,10 +17,14 @@ interface GameStore {
   state: GameState | null
   selfId: string | null
   isConnected: boolean
+  // true once the server has answered at least once (with a state or ROOM_EMPTY), so the UI can
+  // tell "room doesn't exist yet" apart from "still connecting"
+  hasSynced: boolean
   chatLog: { playerId: string; message: string }[]
   error: string | null
 
   setState: (state: GameState) => void
+  markSynced: () => void
   setSelfId: (id: string) => void
   setConnected: (connected: boolean) => void
   addChatMessage: (playerId: string, message: string) => void
@@ -43,16 +47,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
   state: null,
   selfId: null,
   isConnected: false,
+  hasSynced: false,
   chatLog: [],
   error: null,
 
-  setState: state => set({ state }),
+  setState: state => set({ state, hasSynced: true }),
+  markSynced: () => set({ hasSynced: true }),
   setSelfId: id => set({ selfId: id }),
   setConnected: connected => set({ isConnected: connected }),
   addChatMessage: (playerId, message) =>
     set(s => ({ chatLog: [...s.chatLog, { playerId, message }] })),
   setError: message => set({ error: message }),
-  reset: () => set({ state: null, selfId: null, isConnected: false, chatLog: [], error: null }),
+  reset: () => set({ state: null, selfId: null, isConnected: false, hasSynced: false, chatLog: [], error: null }),
 
   startLocalGame: config => {
     const players = config.names.map((name, i) =>
