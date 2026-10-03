@@ -15,10 +15,45 @@
   --color-cosmic-plasma: #10b981;
   --color-cosmic-danger: #ef4444;
 
-  /* Font families */
-  --font-display: 'Orbitron', monospace;
-  --font-body: 'Inter', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  /* Font families (next/font exposes the real family names through these variables) */
+  --font-display: var(--font-orbitron), monospace;
+  --font-body: var(--font-inter), sans-serif;
+  --font-mono: var(--font-jetbrains), monospace;
+}
+
+@theme {
+  --animate-twinkle-a: twinkle 3s ease-in-out infinite;
+  --animate-twinkle-b: twinkle 5s ease-in-out infinite;
+  --animate-twinkle-c: twinkle 7s ease-in-out infinite;
+  --animate-nebula: nebula-drift 140s linear infinite;
+  --animate-feed-in: feed-in 0.35s ease-out;
+  --animate-ring: pulse-ring 1.8s ease-out infinite;
+  --animate-float: float 6s ease-in-out infinite;
+}
+
+@keyframes twinkle {
+  0%, 100% { opacity: 0.15; }
+  50% { opacity: 1; }
+}
+
+@keyframes nebula-drift {
+  from { transform: rotate(0deg) scale(1.15); }
+  to { transform: rotate(360deg) scale(1.15); }
+}
+
+@keyframes feed-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--cosmic-nebula) 60%, transparent); }
+  100% { box-shadow: 0 0 0 16px color-mix(in srgb, var(--cosmic-nebula) 0%, transparent); }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
 }
 
 * {
