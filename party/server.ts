@@ -6,23 +6,8 @@ import type {
   GameAction,
   TokenType,
 } from '../src/game/types'
-import {
-  createInitialState,
-  createPlayer,
-  rollDice,
-  handleSquareLanding,
-  buyProperty,
-  buildHouse,
-  buildHotel,
-  mortgageProperty,
-  unmortgageProperty,
-  payJailFine,
-  applyJailCard,
-  placeBid,
-  endTurn,
-  declareBankruptcy,
-  executeTrade,
-} from '../src/game/engine'
+import { createInitialState, createPlayer } from '../src/game/engine'
+import { applyAction } from '../src/game/actions'
 
 const TOKENS: TokenType[] = ['ship', 'planet', 'rocket', 'satellite', 'comet']
 
@@ -60,6 +45,8 @@ export default class GameRoom implements Party.Server {
     switch (msg.type) {
       case 'JOIN':
         return this.handleJoin(msg, sender)
+      case 'START_GAME':
+        return this.handleStart(sender)
       case 'ACTION':
         return this.handleAction(msg.action, sender)
       case 'CHAT':
@@ -96,6 +83,18 @@ export default class GameRoom implements Party.Server {
     this.broadcast({ type: 'CHAT', playerId: sender.id, message: msg.message })
   }
 
+  // Minimal host-only start; full lobby (bots, config, capacity) comes with the server rewrite.
+  private handleStart(sender: Party.Connection) {
+    const state = this.gameState
+    if (!state || state.phase !== 'lobby') return this.send(sender, { type: 'ERROR', message: 'Nothing to start' })
+    if (state.players[0].id !== sender.id) return this.send(sender, { type: 'ERROR', message: 'Only the host can start' })
+    if (state.players.length < 2) return this.send(sender, { type: 'ERROR', message: 'Need at least 2 players' })
+
+    this.gameState = { ...state, phase: 'playing', turnPhase: 'pre_roll', currentPlayerIndex: 0 }
+    this.broadcast({ type: 'GAME_STATE', state: this.gameState })
+    this.maybeRunBotTurn()
+  }
+
   private handleAction(action: GameAction, sender: Party.Connection) {
     if (!this.gameState) {
       this.send(sender, { type: 'ERROR', message: 'Game has not started' })
@@ -108,65 +107,17 @@ export default class GameRoom implements Party.Server {
       return
     }
 
-    const currentPlayer = this.gameState.players[this.gameState.currentPlayerIndex]
-    const requiresTurn = action.type !== 'RESPOND_TO_TRADE' && action.type !== 'PROPOSE_TRADE' && action.type !== 'PLACE_BID'
-    if (requiresTurn && currentPlayer.id !== playerId) {
-      this.send(sender, { type: 'ERROR', message: 'Not your turn' })
+    // All rule validation (turn order, phase, ownership, trades...) lives in the engine
+    const result = applyAction(this.gameState, playerId, action)
+    if (!result.ok) {
+      this.send(sender, { type: 'ERROR', message: result.error })
       return
     }
 
-    const newState = this.applyAction(this.gameState, playerId, action)
-    if (newState === this.gameState) {
-      this.send(sender, { type: 'ERROR', message: 'Illegal action' })
-      return
-    }
-
-    this.gameState = newState
+    this.gameState = result.state
     this.broadcast({ type: 'ACTION_RESULT', action, newState: this.gameState })
 
     this.maybeRunBotTurn()
-  }
-
-  private applyAction(state: GameState, playerId: string, action: GameAction): GameState {
-    switch (action.type) {
-      case 'ROLL_DICE': {
-        const s = rollDice(state)
-        // Only advance/land if the roll actually moved the player (jail rolls handled inside rollDice)
-        return handleSquareLanding(s)
-      }
-      case 'BUY_PROPERTY':
-        return buyProperty(state, playerId, action.squareId)
-      case 'DECLINE_PROPERTY':
-        return state
-      case 'BUILD_HOUSE':
-        return buildHouse(state, playerId, action.squareId)
-      case 'BUILD_HOTEL':
-        return buildHotel(state, playerId, action.squareId)
-      case 'MORTGAGE_PROPERTY':
-        return mortgageProperty(state, playerId, action.squareId)
-      case 'UNMORTGAGE_PROPERTY':
-        return unmortgageProperty(state, playerId, action.squareId)
-      case 'PAY_JAIL_FINE':
-        return payJailFine(state)
-      case 'USE_JAIL_CARD':
-        return applyJailCard(state)
-      case 'PLACE_BID':
-        return placeBid(state, playerId, action.amount)
-      case 'END_TURN':
-        return endTurn(state)
-      case 'DECLARE_BANKRUPTCY':
-        return declareBankruptcy(state, playerId)
-      case 'PROPOSE_TRADE':
-        return { ...state, activeTrade: { ...action.offer, id: `trade-${Date.now()}`, status: 'pending' } }
-      case 'RESPOND_TO_TRADE': {
-        if (!state.activeTrade || state.activeTrade.id !== action.tradeId) return state
-        if (action.response === 'reject') return { ...state, activeTrade: { ...state.activeTrade, status: 'rejected' } }
-        const accepted = { ...state.activeTrade, status: 'accepted' as const }
-        return { ...executeTrade({ ...state, activeTrade: accepted }, accepted), activeTrade: null }
-      }
-      default:
-        return state
-    }
   }
 
   private maybeRunBotTurn() {

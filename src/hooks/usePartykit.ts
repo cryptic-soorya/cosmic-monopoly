@@ -68,6 +68,10 @@ export function usePartykit(roomId: string) {
     send({ type: 'JOIN', playerName, token })
   }, [send])
 
+  const startGame = useCallback(() => {
+    send({ type: 'START_GAME' })
+  }, [send])
+
   const sendAction = useCallback((action: GameAction) => {
     send({ type: 'ACTION', action })
   }, [send])
@@ -79,5 +83,5 @@ export function usePartykit(roomId: string) {
   const isConnected = useGameStore(s => s.isConnected)
   const players = useGameStore(s => s.state?.players ?? [])
 
-  return { isConnected, players, join, sendAction, sendChat }
+  return { isConnected, players, join, startGame, sendAction, sendChat }
 }

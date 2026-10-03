@@ -16,7 +16,7 @@ function genId(): string {
   return `${Date.now()}-${++_logCounter}`
 }
 
-function addLog(
+export function addLog(
   state: GameState,
   playerId: string | null,
   message: string,
@@ -270,8 +270,7 @@ export function createInitialState(
     turnCount: 0,
     log: [],
     settings: { ...DEFAULT_SETTINGS, ...settings },
-    hasRolled: false,
-    mustEndTurn: false,
+    turnPhase: 'pre_roll',
   }
 }
 
@@ -302,19 +301,19 @@ export function createPlayer(
 
 export function rollDice(state: GameState, fixedDice?: [number, number]): GameState {
   const player = currentPlayer(state)
+  const [d1, d2] = fixedDice ?? [randDie(), randDie()]
+  const isDoubles = d1 === d2
 
   // Player is in jail — roll for doubles only
   if (player.inJail) {
-    const [d1, d2] = fixedDice ?? [randDie(), randDie()]
-    const isDoubles = d1 === d2
-    let s: GameState = { ...state, dice: [d1, d2], lastRoll: [d1, d2] as [number, number], hasRolled: true }
+    let s: GameState = { ...state, dice: [d1, d2], lastRoll: [d1, d2] }
     s = addLog(s, player.id, `${player.name} rolls ${d1}+${d2} in jail${isDoubles ? ' — doubles! Free!' : ''}`, 'roll')
 
     if (isDoubles) {
       s = updateCurrentPlayer(s, { inJail: false, jailTurns: 0 })
       s = movePlayer(s, d1 + d2)
       s = handleSquareLanding(s)
-      return { ...s, mustEndTurn: true }
+      return settleAfterRoll(s)
     }
 
     const newJailTurns = player.jailTurns + 1
@@ -330,36 +329,60 @@ export function rollDice(state: GameState, fixedDice?: [number, number]): GameSt
     } else {
       s = addLog(s, player.id, `${player.name} remains in jail (turn ${newJailTurns}/3)`, 'jail')
     }
-    return { ...s, mustEndTurn: true }
+    return settleAfterRoll(s)
   }
 
-  const [d1, d2] = fixedDice ?? [randDie(), randDie()]
-  const isDoubles = d1 === d2
   const newDoublesCount = isDoubles ? state.doublesCount + 1 : 0
 
   let s: GameState = {
     ...state,
     dice: [d1, d2],
-    lastRoll: [d1, d2] as [number, number],
+    lastRoll: [d1, d2],
     doublesCount: newDoublesCount,
-    hasRolled: true,
   }
   s = addLog(s, player.id, `${player.name} rolls ${d1}+${d2}=${d1 + d2}${isDoubles ? ' (doubles!)' : ''}`, 'roll')
 
   if (newDoublesCount >= 3) {
     s = addLog(goToJail({ ...s, doublesCount: 0 }), player.id, `${player.name} rolls 3 doubles — Go to Jail!`, 'jail')
-    return { ...s, mustEndTurn: true }
+    return settleAfterRoll(s)
   }
 
   s = movePlayer(s, d1 + d2)
   s = handleSquareLanding(s)
+  return settleAfterRoll(s)
+}
 
-  // Doubles allow another roll (unless just jailed)
-  if (isDoubles && !currentPlayer(s).inJail) {
-    return { ...s, hasRolled: false, mustEndTurn: false }
-  }
+// ─── Turn State Machine ────────────────────────────────────────────────────────
 
-  return { ...s, mustEndTurn: true }
+export function getAsset(state: GameState, id: string): Property | Railroad | Utility | undefined {
+  return state.properties[id] ?? state.railroads[id] ?? state.utilities[id]
+}
+
+// The unowned square the current player is standing on and may buy (null if none).
+export function getPendingPurchase(state: GameState): string | null {
+  const player = currentPlayer(state)
+  if (!player || player.isBankrupt || player.inJail) return null
+  const id = SQUARES[player.position].propertyId
+  if (!id) return null
+  const asset = getAsset(state, id)
+  return asset && asset.ownerId === null ? id : null
+}
+
+// After a purchase / auction / bankruptcy: roll again on doubles, otherwise wrap up the turn.
+export function continueTurn(state: GameState): GameState {
+  if (state.phase === 'game_over') return { ...state, turnPhase: 'game_over' }
+  const player = currentPlayer(state)
+  if (player.isBankrupt) return endTurn(state)
+  const rollsAgain = state.doublesCount > 0 && !player.inJail
+  return { ...state, turnPhase: rollsAgain ? 'pre_roll' : 'post_roll' }
+}
+
+// After a roll has fully resolved (movement, cards, rent): offer a purchase or continue.
+export function settleAfterRoll(state: GameState): GameState {
+  if (state.phase === 'game_over') return { ...state, turnPhase: 'game_over' }
+  if (currentPlayer(state).isBankrupt) return endTurn(state)
+  if (getPendingPurchase(state)) return { ...state, turnPhase: 'awaiting_buy' }
+  return continueTurn(state)
 }
 
 function randDie(): number {
@@ -825,11 +848,14 @@ export function declareBankruptcy(
   }
 
   s = updatePlayer(s, playerId, { isBankrupt: true, isActive: false, cash: 0, properties: [] })
+  if (s.activeTrade && (s.activeTrade.fromPlayerId === playerId || s.activeTrade.toPlayerId === playerId)) {
+    s = { ...s, activeTrade: null }
+  }
   s = addLog(s, playerId, `${bankrupt.name} is bankrupt!${creditorId ? ` Assets transferred to ${state.players.find(p => p.id === creditorId)?.name}` : ' Assets returned to bank.'}`, 'bankrupt')
 
   const winner = checkWinCondition(s)
   if (winner) {
-    s = { ...s, winner, phase: 'game_over' }
+    s = { ...s, winner, phase: 'game_over', turnPhase: 'game_over' }
     const winnerPlayer = s.players.find(p => p.id === winner)
     s = addLog(s, winner, `${winnerPlayer?.name} wins the game!`, 'system')
   }
@@ -872,6 +898,8 @@ export function startAuction(state: GameState, squareId: string): GameState {
   const activePlayers = state.players.filter(p => !p.isBankrupt)
   return {
     ...state,
+    turnPhase: 'auction',
+    activeTrade: null,
     activeAuction: {
       squareId,
       currentBid: 0,
@@ -882,25 +910,77 @@ export function startAuction(state: GameState, squareId: string): GameState {
   }
 }
 
+// Auction is over once nobody is left to outbid the leader (or nobody is left at all).
+function auctionResolved(auction: NonNullable<GameState['activeAuction']>): boolean {
+  if (auction.participants.length === 0) return true
+  return auction.currentBidderId !== null
+    && auction.participants.length === 1
+    && auction.participants[0] === auction.currentBidderId
+}
+
 export function placeBid(
   state: GameState,
   playerId: string,
   amount: number,
 ): GameState {
-  if (!state.activeAuction) return state
+  const auction = state.activeAuction
+  if (!auction) return state
   const player = state.players.find(p => p.id === playerId)
-  if (!player || player.cash < amount) return state
-  if (amount <= state.activeAuction.currentBid) return state
+  if (!player || !auction.participants.includes(playerId)) return state
+  if (!Number.isInteger(amount) || amount < 1 || player.cash < amount) return state
+  if (amount <= auction.currentBid) return state
 
-  const s = {
+  let s: GameState = {
     ...state,
-    activeAuction: {
-      ...state.activeAuction,
-      currentBid: amount,
-      currentBidderId: playerId,
-    },
+    activeAuction: { ...auction, currentBid: amount, currentBidderId: playerId },
   }
-  return addLog(s, playerId, `${player.name} bids $${amount}`, 'system')
+  s = addLog(s, playerId, `${player.name} bids $${amount}`, 'system')
+  return auctionResolved(s.activeAuction!) ? closeAuction(s) : s
+}
+
+// A participant drops out. The current high bidder cannot drop out.
+export function passAuction(state: GameState, playerId: string): GameState {
+  const auction = state.activeAuction
+  if (!auction || !auction.participants.includes(playerId)) return state
+  if (auction.currentBidderId === playerId) return state
+  const player = state.players.find(p => p.id === playerId)
+
+  let s: GameState = {
+    ...state,
+    activeAuction: { ...auction, participants: auction.participants.filter(id => id !== playerId) },
+  }
+  s = addLog(s, playerId, `${player?.name} passes`, 'system')
+  return auctionResolved(s.activeAuction!) ? closeAuction(s) : s
+}
+
+// Ends the auction: highest bidder pays and receives the asset; no bids → stays with the bank.
+// Also called by the server when the auction timer expires.
+export function closeAuction(state: GameState): GameState {
+  const auction = state.activeAuction
+  if (!auction) return state
+  let s: GameState = { ...state, activeAuction: null }
+
+  const winner = auction.currentBidderId
+    ? s.players.find(p => p.id === auction.currentBidderId)
+    : undefined
+  const asset = getAsset(s, auction.squareId)
+
+  if (winner && asset) {
+    s = {
+      ...s,
+      properties: s.properties[asset.id] ? { ...s.properties, [asset.id]: { ...s.properties[asset.id], ownerId: winner.id } } : s.properties,
+      railroads: s.railroads[asset.id] ? { ...s.railroads, [asset.id]: { ...s.railroads[asset.id], ownerId: winner.id } } : s.railroads,
+      utilities: s.utilities[asset.id] ? { ...s.utilities, [asset.id]: { ...s.utilities[asset.id], ownerId: winner.id } } : s.utilities,
+    }
+    s = updatePlayer(s, winner.id, {
+      cash: winner.cash - auction.currentBid,
+      properties: [...winner.properties, asset.id],
+    })
+    s = addLog(s, winner.id, `${winner.name} wins ${asset.name} at auction for $${auction.currentBid}`, 'buy')
+  } else {
+    s = addLog(s, null, `${asset?.name ?? 'Property'} goes unsold`, 'system')
+  }
+  return continueTurn(s)
 }
 
 export function endTurn(state: GameState): GameState {
@@ -917,10 +997,10 @@ export function endTurn(state: GameState): GameState {
     ...state,
     currentPlayerIndex: nextIndex,
     doublesCount: 0,
-    hasRolled: false,
-    mustEndTurn: false,
+    turnPhase: 'pre_roll',
     turnCount: state.turnCount + 1,
     activeTrade: null,
+    activeAuction: null,
   }
 
   const nextPlayer = s.players[nextIndex]

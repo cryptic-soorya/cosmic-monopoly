@@ -7,12 +7,12 @@ _Last audit: 2026-10-04. Companion to `plan.md` (what we intend) — this file i
 Engine (Phase 1) is solid on rules and well tested. Server/hook/store (Phase 2) exist but are a
 **prototype**: they type-check, but have exploitable validation holes, a double-landing bug, and
 broken reconnect. Nothing from Phase 3 onward exists yet (the landing page is a placeholder).
-**Nothing is committed** — the repo has one commit ("Initial commit from Create Next App").
+Work is committed (WIP + cleanup commits). **Phase 1.5 (turn state machine + `applyAction`) is done; next is Phase 1.6 (debt/rules gaps) then the Phase 2 server rewrite — see plan.md.
 
 | Check | Result |
 |---|---|
 | `npm run type-check` | ✅ pass |
-| `npm test` | ✅ 89/89 (engine only; no server/store/hook tests) |
+| `npm test` | ✅ 145/145 (engine 90 + actions 55; no server/store/hook tests yet) |
 | `npm run lint` | ✅ clean (fixed 2026-10-04) |
 | `npm run test:bots` | ❌ "no tests found" (no `src/game/bot/` yet) |
 | Partykit dev server run end-to-end | ⚠️ not verified in this audit |
@@ -24,6 +24,7 @@ broken reconnect. Nothing from Phase 3 onward exists yet (the landing page is a 
 |---|---|---|
 | 0 Setup | deps, tokens, fonts, partykit.json, .env.example | ✅ mostly. ❌ no Vercel/Partykit deploy, `.env.example` can't be committed (see #H1) |
 | 1 Engine | types, board, cards, engine, tests | ✅ done, with rule gaps (see Engine gaps) |
+| 1.5 Reducer | turn state machine, `applyAction`, `getLegalActions` | ✅ done 2026-10-04 (fixes B1–B4, B7). Server now dispatches via `applyAction` |
 | 2 Partykit | server, `usePartykit`, store | 🟡 prototype — blockers below |
 | 3 Bots | easy/medium/hard, `/api/ai-move` | ⬜ not started (`maybeRunBotTurn` is a stub, `party/server.ts:174`) |
 | 4 3D board | Board3D, tokens, dice | ⬜ not started |
@@ -42,13 +43,13 @@ Verified = reproduced against the real `GameRoom` class with a throwaway probe t
 
 | # | Issue | Where | Evidence |
 |---|---|---|---|
-| B1 | **Double landing on ROLL_DICE.** `rollDice()` already moves + lands; server calls `handleSquareLanding` again → rent/tax/cards applied twice. | `party/server.ts:135-137` | Verified: landing on $200 tax leaves $1100, should be $1300 |
-| B2 | **Can buy any property from anywhere.** `buyProperty` checks cash and ownership, not that the player is standing on the square or that a purchase is pending. | `engine.ts:454`, `server.ts:139` | Verified: player at GO buys Event Horizon |
-| B3 | **Trade has no authorization.** Responder isn't checked against `toPlayerId`; proposer isn't checked against sender; assets/cash aren't checked for ownership or sufficiency; houses not blocked. A proposer can accept their own offer. | `server.ts:161-167` | Verified: A proposes "receive B's Event Horizon for nothing", self-accepts, A owns it |
-| B4 | **No turn-phase validation.** `END_TURN` works without rolling; ROLL_DICE works while a roll is already resolved/`mustEndTurn`; actions allowed in `lobby` and after `game_over`. | `server.ts:101-130` | Verified: end turn without rolling advances turn; roll accepted in lobby |
+| ~~B1~~ ✅ | **Double landing on ROLL_DICE.** `rollDice()` already moves + lands; server calls `handleSquareLanding` again → rent/tax/cards applied twice. | `party/server.ts:135-137` | Verified: landing on $200 tax leaves $1100, should be $1300 |
+| ~~B2~~ ✅ | **Can buy any property from anywhere.** `buyProperty` checks cash and ownership, not that the player is standing on the square or that a purchase is pending. | `engine.ts:454`, `server.ts:139` | Verified: player at GO buys Event Horizon |
+| ~~B3~~ ✅ | **Trade has no authorization.** Responder isn't checked against `toPlayerId`; proposer isn't checked against sender; assets/cash aren't checked for ownership or sufficiency; houses not blocked. A proposer can accept their own offer. | `server.ts:161-167` | Verified: A proposes "receive B's Event Horizon for nothing", self-accepts, A owns it |
+| ~~B4~~ ✅ | **No turn-phase validation.** `END_TURN` works without rolling; ROLL_DICE works while a roll is already resolved/`mustEndTurn`; actions allowed in `lobby` and after `game_over`. | `server.ts:101-130` | Verified: end turn without rolling advances turn; roll accepted in lobby |
 | B5 | **Reconnect is broken.** Player id = connection id; `onClose` deletes the mapping; client never re-sends JOIN after `open`; page refresh creates a new id. A dropped player can't act and (client-side) gets removed from `players`, shifting indexes. | `server.ts:44,91`, `usePartykit.ts:23-29`, `gameStore.ts:46-50` | code read |
-| B6 | **No start / host / capacity logic.** Anyone can join mid-game, no max-player check, no START_GAME, no bot slots, no host concept. | `server.ts:75-95` | code read |
-| B7 | **No buy → decline → auction flow.** `DECLINE_PROPERTY` returns same state → client gets "Illegal action". `startAuction` is never called; auctions have no resolution (no winner/transfer/timeout). | `server.ts:141`, `engine.ts:876-909` | Verified: DECLINE → `ERROR Illegal action` |
+| B6 (partial: minimal host `START_GAME` only) | **No start / host / capacity logic.** Anyone can join mid-game, no max-player check, no START_GAME, no bot slots, no host concept. | `server.ts:75-95` | code read |
+| ~~B7~~ ✅ | **No buy → decline → auction flow.** `DECLINE_PROPERTY` returns same state → client gets "Illegal action". `startAuction` is never called; auctions have no resolution (no winner/transfer/timeout). | `server.ts:141`, `engine.ts:876-909` | Verified: DECLINE → `ERROR Illegal action` |
 | B8 | **State is memory-only.** CLAUDE.md promises "room persists 24h"; nothing writes to `room.storage`. A server restart/eviction loses the game. | `server.ts:32` | code read |
 
 ### 🟠 Engine rule gaps
@@ -126,15 +127,15 @@ Verified = reproduced against the real `GameRoom` class with a throwaway probe t
 - **Disconnects:** bot takes over the seat after a short grace period; the human can reclaim it on reconnect.
 - **Order:** vertical slice first (engine/server fixes → plain HUD → two-tab game → Easy bot → 3D → Medium/Hard → landing → polish).
 
-## Suggested next steps (in order, once agreed)
+## Suggested next steps (in order)
 
-1. ~~WIP commit + `.gitignore`~~ ✅  2. ~~Lint clean-up, rename `useJailCard`→`applyJailCard`, deterministic star field~~ ✅
-3. Turn state machine + `applyAction`/`getLegalActions` in engine, with tests for B1–B4, B7.
-4. Server rewrite on top of the reducer: identity, lobby/START, persistence, trade validation, server-level tests.
-5. Debt phase, sell-house, supply limits, bankruptcy rules; simulation test harness.
-6. Minimal HUD → two-tab playthrough → bots.
+1. ~~WIP commit + `.gitignore`~~ ✅  2. ~~Lint clean-up~~ ✅  3. ~~Turn state machine + `applyAction`/`getLegalActions` + tests~~ ✅
+4. **Phase 1.6 — engine rule gaps:** debt phase, sell houses/hotels, house supply (32/12), build checks (mortgaged sibling, even hotel), bankruptcy keeps mortgages, GOOJF recycling, wire `settings` (startingCash/speed/time limit/auction), single ownership source of truth, non-negative cash everywhere. Add bot-vs-bot simulation invariant tests (random legal actions).
+5. **Phase 2 server rewrite:** persistent playerId + reconnect, `connected` flag, lobby (host, ADD_BOT, CONFIGURE, capacity, lock), `room.storage` persistence, auction timer alarm, bot takeover on disconnect, server tests, drop `playerJoined/playerLeft` store reducers.
+6. Minimal HUD → two-tab playthrough → Easy bot → 3D → Medium/Hard (Gemini proxy w/ secret).
 
 ## Changelog
 
 - 2026-10-04 — first audit; created this file.
 - 2026-10-04 — decisions recorded; WIP commit; lint clean (H1, H2 done; `useJailCard` → `applyJailCard`; dead `passGo` removed; star field made deterministic).
+- 2026-10-04 — Phase 1.5 done: `GameState.turnPhase` replaces `hasRolled`/`mustEndTurn`; new `src/game/actions.ts` (`applyAction`, `getLegalActions`, `validateTrade`); engine gained `settleAfterRoll`/`continueTurn`/`getPendingPurchase`, `passAuction`/`closeAuction`, stricter `placeBid`; `rollDice` no longer double-lands; server dispatches via `applyAction` + minimal `START_GAME`; 55 new tests (B1–B4, B7, doubles, jail, bankruptcy, legal actions). Known leftovers from this step: server doesn't yet run an auction timeout; mid-game joins still allowed (B6); `debt` turn phase reserved but unused.

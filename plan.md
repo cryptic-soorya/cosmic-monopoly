@@ -8,15 +8,15 @@ A 3D cosmic-themed Monopoly web app. 2–5 players (humans + bots). Online multi
 ## Tech Stack
 | Layer | Choice | Why |
 |---|---|---|
-| Framework | Next.js 14 App Router | Vercel-native, API routes for Gemini proxy |
+| Framework | Next.js 16 App Router (React 19) | Vercel-native, API routes for Gemini proxy |
 | 3D | React Three Fiber + Drei | React wrapper for Three.js, huge ecosystem |
-| Physics | @react-three/rapier | Dice physics, token bounce |
+| Dice/token motion | GSAP timelines + springs (NO physics engine) | Server picks the roll; client animation is cosmetic and skippable |
 | Animation (landing) | GSAP 3 + ScrollTrigger + Lenis | Industry standard scroll animations |
 | Animation (game) | Framer Motion | React-native, great for UI transitions |
 | Multiplayer | Partykit | Purpose-built for games, free tier, simple |
 | State | Zustand | Minimal boilerplate, works great with Partykit sync |
-| AI | Gemini 1.5 Flash | Cheapest, fastest, sufficient for game decisions |
-| Styling | Tailwind CSS + CSS variables | Utility-first + custom cosmic design tokens |
+| AI | Gemini Flash (**verify current model id + SDK before Phase 3**; 1.5 is likely retired) | Cheapest, fastest, sufficient for game decisions |
+| Styling | Tailwind CSS 4 (CSS-first `@theme`, no tailwind.config) + CSS variables | Utility-first + custom cosmic design tokens |
 | Fonts | Orbitron (display) + Inter (body) | Space aesthetic + readability |
 | Deployment | Vercel + Partykit Cloud | Both have generous free tiers |
 
@@ -161,6 +161,42 @@ export function checkWinCondition(state: GameState): string | null  // returns w
 
 ---
 
+## Phase 1.5 — Engine Hardening + Authoritative Reducer ✅ DONE (2026-10-04)
+**Goal:** One validated entry point for every game action, driven by an explicit turn state machine. Server, bots, UI and tests all use it. Fixes audit blockers B1–B4, B7 (see progress.md).
+
+### Turn state machine (`GameState.turnPhase`)
+```
+pre_roll ──ROLL──▶ (landing resolves)
+   ├─ unowned buyable square ─▶ awaiting_buy ─BUY──────────▶ continue
+   │                                         └DECLINE─▶ auction ─close─▶ continue
+   ├─ doubles & not jailed ───▶ pre_roll (roll again)
+   └─ otherwise ──────────────▶ post_roll ──END_TURN──▶ next player's pre_roll
+game_over: terminal.   debt: reserved for Phase 1.6.
+```
+`continue` = pre_roll if doubles were rolled and player is free, else post_roll.
+Bankrupt current player → turn auto-advances. `hasRolled`/`mustEndTurn` are removed.
+
+### Files
+- `src/game/actions.ts` — `applyAction(state, playerId, action, opts?) → {ok,state}|{ok:false,error}`, `getLegalActions(state, playerId)` (candidates filtered through `applyAction`, so it can never disagree), `closeAuction(state)` for the server timer
+- `src/game/actions.test.ts` — regression tests for B1–B4, B7 + trade validation + auction + doubles/jail flows
+- `types.ts` — `TurnPhase`, `ActionResult`, new actions `PASS_AUCTION`, `CANCEL_TRADE`
+
+### Rules enforced by `applyAction`
+- Only `phase==='playing'`; only current player acts, except `PLACE_BID`/`PASS_AUCTION` (auction participants), `PROPOSE_TRADE`/`RESPOND_TO_TRADE`/`CANCEL_TRADE` (see below)
+- Buy only the square you stand on, only in `awaiting_buy`; decline → auction (if enabled)
+- `END_TURN` only in `post_roll`; `ROLL_DICE` only in `pre_roll`; jail pay/card only in `pre_roll`
+- Build/mortgage/unmortgage: current player, `pre_roll|post_roll|awaiting_buy`
+- Trades: proposer == sender, assets owned, no buildings on traded color groups, cash/cards sufficient, non-negative integers; only `toPlayerId` can respond; revalidated on accept; none during auction
+
+### Phase 1.6 (next) — remaining engine rule gaps
+Debt phase, sell houses/hotels, house supply limits, mortgage-keeping on bankruptcy transfer, GOOJF card recycling, settings wiring (`startingCash`, speed mode, time limit), single ownership source of truth.
+
+**Done when:** every probe from the audit is a passing regression test; `npm test` green; lint/type-check clean. ✅ (145 tests)
+
+**Phase 1.6 also adds:** a simulation test — random-legal-action bots play thousands of games asserting invariants (money conserved, `Player.properties` ⇔ `ownerId`, no negative cash, houses ≤ supply, games terminate).
+
+---
+
 ## Phase 2 — Partykit Multiplayer Server
 **Goal:** Real-time room-based game server. Authoritative state lives here.
 
@@ -221,6 +257,14 @@ export function usePartykit(roomId: string) {
 }
 ```
 
+### Phase 2 rewrite requirements (after Phase 1.5)
+- Server is thin dispatch over `applyAction`; no rules in `party/server.ts`
+- Persistent `playerId` (localStorage) passed as PartySocket `id`; `connected` flag; disconnect ≠ leave
+- **Disconnect policy: bot takes over the seat after a grace period; human can reclaim on reconnect**
+- Lobby on server: host = first joiner, `CONFIGURE`, `ADD_BOT`, `START_GAME`, capacity 2–5, locked after start
+- Persist state to `room.storage` after each action; alarm-based 24h cleanup and auction timeout
+- Server-level tests (mock `Party.Room`/connections)
+
 **Done when:** Two browser tabs can join same room, see each other's names, and sync basic state
 
 ---
@@ -277,8 +321,10 @@ Offer: ${tradeDetails}.
 Board: ${boardSummary}.
 Reply ACCEPT or REJECT. One sentence reason.`
 
-// Use gemini-1.5-flash, max_tokens: 100
-// Rate limit: 1 req/3s per room (server-side counter)
+// Model: verify current Flash id first. max tokens: ~100
+// Auth: require `x-partykit-secret` header == PARTYKIT_SECRET (route is otherwise an open Gemini proxy)
+// Rate limit + decision cache live IN PARTYKIT (stateful), not in this stateless route
+// Bots run server-side in Partykit and pace each step ~600-900ms; Gemini only for trades/tie-breaks, always fall back to Medium
 ```
 
 **Done when:** All 3 bot difficulties play a complete game without errors. Hard bot makes sensible trade decisions.
@@ -331,8 +377,8 @@ function getSquarePosition(index: number): [x: number, y: number, z: number] {
 ### Dice
 ```
 - Two BoxGeometry cubes with dot textures
-- @react-three/rapier physics: drop from height, bounce realistically
-- After physics settle: read final face, pass value to game engine
+- NO physics engine. Server decides the roll; client plays a GSAP tumble that lands on the known faces
+- Animations are a presentation layer: game state applies instantly, animations can be skipped / fast-forwarded and never block input
 - Camera shake effect during roll (GSAP)
 ```
 

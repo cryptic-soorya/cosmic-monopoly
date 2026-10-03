@@ -28,6 +28,10 @@ export type BotDifficulty = 'easy' | 'medium' | 'hard'
 
 export type GamePhase = 'lobby' | 'playing' | 'game_over'
 
+// Where we are inside the current player's turn (only meaningful while GamePhase is 'playing').
+// 'debt' is reserved for the debt/liquidation phase (not implemented yet).
+export type TurnPhase = 'pre_roll' | 'awaiting_buy' | 'auction' | 'post_roll' | 'debt' | 'game_over'
+
 // ─── Player ──────────────────────────────────────────────────────────────────
 
 export interface Player {
@@ -186,8 +190,7 @@ export interface GameState {
   turnCount: number
   log: LogEntry[]
   settings: GameSettings
-  hasRolled: boolean
-  mustEndTurn: boolean
+  turnPhase: TurnPhase
 }
 
 // ─── Game Actions ─────────────────────────────────────────────────────────────
@@ -204,9 +207,15 @@ export type GameAction =
   | { type: 'USE_JAIL_CARD' }
   | { type: 'PROPOSE_TRADE'; offer: Omit<TradeOffer, 'id' | 'status'> }
   | { type: 'RESPOND_TO_TRADE'; tradeId: string; response: 'accept' | 'reject' }
+  | { type: 'CANCEL_TRADE' }
   | { type: 'PLACE_BID'; amount: number }
+  | { type: 'PASS_AUCTION' }
   | { type: 'END_TURN' }
   | { type: 'DECLARE_BANKRUPTCY' }
+
+export type ActionResult =
+  | { ok: true; state: GameState }
+  | { ok: false; error: string }
 
 // ─── Multiplayer Messages ─────────────────────────────────────────────────────
 
@@ -220,6 +229,7 @@ export type ServerMessage =
 
 export type ClientMessage =
   | { type: 'JOIN'; playerName: string; token: TokenType }
+  | { type: 'START_GAME' }
   | { type: 'ACTION'; action: GameAction }
   | { type: 'CHAT'; message: string }
   | { type: 'REQUEST_STATE' }

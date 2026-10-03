@@ -51,18 +51,23 @@ describe('rollDice', () => {
     expect(result.lastRoll).toEqual([2, 5])
   })
 
-  test('sets hasRolled to true for non-doubles', () => {
+  test('non-doubles with nothing to buy ends in post_roll', () => {
     const state = makeState()
-    const result = rollDice(state, [2, 3])
-    expect(result.mustEndTurn).toBe(true)
+    const result = rollDice(state, [4, 6]) // square 10: Just Visiting
+    expect(result.turnPhase).toBe('post_roll')
+  })
+
+  test('landing on an unowned property moves to awaiting_buy', () => {
+    const state = makeState()
+    const result = rollDice(state, [2, 3]) // square 5: Vega Warp Gate
+    expect(result.turnPhase).toBe('awaiting_buy')
   })
 
   test('doubles increments doublesCount and allows re-roll', () => {
     const state = makeState()
     const result = rollDice(state, [3, 3])
     expect(result.doublesCount).toBe(1)
-    expect(result.hasRolled).toBe(false)
-    expect(result.mustEndTurn).toBe(false)
+    expect(result.turnPhase).toBe('awaiting_buy') // sq 6 unowned; then roll again
   })
 
   test('three doubles sends player to jail', () => {
@@ -71,7 +76,7 @@ describe('rollDice', () => {
     expect(result.players[0].inJail).toBe(true)
     expect(result.players[0].position).toBe(10)
     expect(result.doublesCount).toBe(0)
-    expect(result.mustEndTurn).toBe(true)
+    expect(result.turnPhase).toBe('post_roll')
   })
 
   test('passing GO collects $200', () => {
@@ -864,11 +869,10 @@ describe('endTurn', () => {
     expect(result.currentPlayerIndex).toBe(2)
   })
 
-  test('resets hasRolled, mustEndTurn, and doublesCount', () => {
-    const state = makeState({ hasRolled: true, mustEndTurn: true, doublesCount: 2 })
+  test('resets turnPhase and doublesCount', () => {
+    const state = makeState({ turnPhase: 'post_roll', doublesCount: 2 })
     const result = endTurn(state)
-    expect(result.hasRolled).toBe(false)
-    expect(result.mustEndTurn).toBe(false)
+    expect(result.turnPhase).toBe('pre_roll')
     expect(result.doublesCount).toBe(0)
   })
 
