@@ -13,10 +13,10 @@ broken reconnect. Nothing from Phase 3 onward exists yet (the landing page is a 
 |---|---|
 | `npm run type-check` | ✅ pass |
 | `npm test` | ✅ 89/89 (engine only; no server/store/hook tests) |
-| `npm run lint` | ❌ 10 errors, 4 warnings |
+| `npm run lint` | ✅ clean (fixed 2026-10-04) |
 | `npm run test:bots` | ❌ "no tests found" (no `src/game/bot/` yet) |
 | Partykit dev server run end-to-end | ⚠️ not verified in this audit |
-| Git | ❌ all work uncommitted; `.env.example` is gitignored |
+| Git | ✅ WIP committed; `.env.example` + `.partykit/` ignore fixed |
 
 ## Phase status
 
@@ -119,18 +119,16 @@ Verified = reproduced against the real `GameRoom` class with a throwaway probe t
 12. **Scope check** (plan says "for you and your sister"): undo, spectators, pause, sound, Lighthouse 90+
     are all deferrable. Core = reliable game + bots + good-looking board.
 
-## Open questions for you
+## Decisions (2026-10-04)
 
-- Gemini: proxy-with-secret (a) or direct-from-Partykit (b)?
-- OK to drop Rapier (cosmetic dice)?
-- OK to reorder to the vertical-slice plan (#11)?
-- Disconnect policy: wait N seconds then auto-skip, or bot takeover?
-- Should I make a WIP commit of the current work now (and fix `.gitignore` first)?
+- **Gemini:** keep `/api/ai-move`, require `PARTYKIT_SECRET` header, rate-limit/caching enforced **in Partykit** (stateful). Verify current model + SDK first.
+- **Dice/animation:** no Rapier. Server picks the roll; client plays a GSAP tumble that lands on the known faces. Fancy visuals are decoupled from game state, so animation can never break or delay the UI (state updates apply immediately; animations are a presentation layer that can be skipped/fast-forwarded).
+- **Disconnects:** bot takes over the seat after a short grace period; the human can reclaim it on reconnect.
+- **Order:** vertical slice first (engine/server fixes → plain HUD → two-tab game → Easy bot → 3D → Medium/Hard → landing → polish).
 
 ## Suggested next steps (in order, once agreed)
 
-1. WIP commit + fix `.gitignore` (`!.env.example`, `.partykit/`).
-2. Lint clean-up (7 auto-fixable), rename `useJailCard`, fix `page.tsx` star field (deterministic values or client-only).
+1. ~~WIP commit + `.gitignore`~~ ✅  2. ~~Lint clean-up, rename `useJailCard`→`applyJailCard`, deterministic star field~~ ✅
 3. Turn state machine + `applyAction`/`getLegalActions` in engine, with tests for B1–B4, B7.
 4. Server rewrite on top of the reducer: identity, lobby/START, persistence, trade validation, server-level tests.
 5. Debt phase, sell-house, supply limits, bankruptcy rules; simulation test harness.
@@ -139,3 +137,4 @@ Verified = reproduced against the real `GameRoom` class with a throwaway probe t
 ## Changelog
 
 - 2026-10-04 — first audit; created this file.
+- 2026-10-04 — decisions recorded; WIP commit; lint clean (H1, H2 done; `useJailCard` → `applyJailCard`; dead `passGo` removed; star field made deterministic).

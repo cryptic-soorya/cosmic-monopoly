@@ -103,7 +103,7 @@ function transferFunds(
 
 function goToJail(state: GameState): GameState {
   const player = currentPlayer(state)
-  let s = updateCurrentPlayer(state, { position: 10, inJail: true, jailTurns: 0 })
+  const s = updateCurrentPlayer(state, { position: 10, inJail: true, jailTurns: 0 })
   return addLog(s, player.id, `${player.name} is sent to Jail!`, 'jail')
 }
 
@@ -133,12 +133,7 @@ function applyCardEffect(state: GameState, card: Card): GameState {
 
   switch (effect.type) {
     case 'advance_to': {
-      const passGo = effect.collectGo && player.position > effect.position && effect.position !== 0
-        ? true
-        : effect.collectGo && player.position !== 0 && effect.position === 0
-          ? false  // landing exactly on GO
-          : effect.collectGo && player.position > effect.position
-      // Simpler: collect $200 if new position < current position (wrapped around)
+      // Collect $200 when the target is behind the player (wrapped past GO)
       const wraps = effect.position < player.position || (player.position === 0 && effect.position === 0)
       let s = updateCurrentPlayer(state, { position: effect.position })
       if (effect.collectGo && wraps && effect.position !== player.position) {
@@ -413,7 +408,7 @@ export function handleSquareLanding(state: GameState): GameState {
       // Square 4 = Income Tax ($200), square 38 = Luxury Tax ($75)
       const amount = square.index === 4 ? 200 : 75
       const label = square.index === 4 ? 'Income Tax' : 'Luxury Tax'
-      let s = payTax(state, player.id, amount)
+      const s = payTax(state, player.id, amount)
       return addLog(s, player.id, `${player.name} pays $${amount} ${label}`, 'card')
     }
 
@@ -529,7 +524,7 @@ export function payRent(
     return declareBankruptcy(state, payerId, ownerId)
   }
 
-  let s = transferFunds(state, payerId, ownerId, amount)
+  const s = transferFunds(state, payerId, ownerId, amount)
   return addLog(s, payerId, `${payer.name} pays $${amount} rent to ${owner.name}`, 'rent')
 }
 
@@ -897,7 +892,7 @@ export function placeBid(
   if (!player || player.cash < amount) return state
   if (amount <= state.activeAuction.currentBid) return state
 
-  let s = {
+  const s = {
     ...state,
     activeAuction: {
       ...state.activeAuction,
@@ -918,7 +913,7 @@ export function endTurn(state: GameState): GameState {
     nextIndex = (nextIndex + 1) % state.players.length
   }
 
-  let s: GameState = {
+  const s: GameState = {
     ...state,
     currentPlayerIndex: nextIndex,
     doublesCount: 0,
@@ -947,11 +942,11 @@ export function payJailFine(state: GameState): GameState {
   return addLog(s, player.id, `${player.name} pays $50 to get out of jail`, 'jail')
 }
 
-export function useJailCard(state: GameState): GameState {
+export function applyJailCard(state: GameState): GameState {
   const player = currentPlayer(state)
   if (!player.inJail || player.getOutOfJailCards < 1) return state
 
-  let s = updateCurrentPlayer(state, {
+  const s = updateCurrentPlayer(state, {
     inJail: false,
     jailTurns: 0,
     getOutOfJailCards: player.getOutOfJailCards - 1,

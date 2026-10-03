@@ -18,10 +18,9 @@ import {
   endTurn,
   checkWinCondition,
   payJailFine,
-  useJailCard,
+  applyJailCard,
 } from './engine'
 import type { GameState, Player, TradeOffer } from './types'
-import { SQUARES } from './board-data'
 
 // ─── Test Helpers ─────────────────────────────────────────────────────────────
 
@@ -793,20 +792,20 @@ describe('jail mechanics', () => {
     expect(result.players[0].cash).toBe(1500)
   })
 
-  test('useJailCard releases player and decrements card count', () => {
+  test('applyJailCard releases player and decrements card count', () => {
     const state = makeState({
       players: [makePlayer('p1', { inJail: true, getOutOfJailCards: 1 }), makePlayer('p2')],
     })
-    const result = useJailCard(state)
+    const result = applyJailCard(state)
     expect(result.players[0].inJail).toBe(false)
     expect(result.players[0].getOutOfJailCards).toBe(0)
   })
 
-  test('useJailCard does nothing if player has no jail card', () => {
+  test('applyJailCard does nothing if player has no jail card', () => {
     const state = makeState({
       players: [makePlayer('p1', { inJail: true, getOutOfJailCards: 0 }), makePlayer('p2')],
     })
-    const result = useJailCard(state)
+    const result = applyJailCard(state)
     expect(result.players[0].inJail).toBe(true)
   })
 

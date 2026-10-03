@@ -4,14 +4,12 @@ import type {
   ServerMessage,
   GameState,
   GameAction,
-  Player,
   TokenType,
 } from '../src/game/types'
 import {
   createInitialState,
   createPlayer,
   rollDice,
-  movePlayer,
   handleSquareLanding,
   buyProperty,
   buildHouse,
@@ -19,7 +17,7 @@ import {
   mortgageProperty,
   unmortgageProperty,
   payJailFine,
-  useJailCard,
+  applyJailCard,
   placeBid,
   endTurn,
   declareBankruptcy,
@@ -132,7 +130,7 @@ export default class GameRoom implements Party.Server {
   private applyAction(state: GameState, playerId: string, action: GameAction): GameState {
     switch (action.type) {
       case 'ROLL_DICE': {
-        let s = rollDice(state)
+        const s = rollDice(state)
         // Only advance/land if the roll actually moved the player (jail rolls handled inside rollDice)
         return handleSquareLanding(s)
       }
@@ -151,7 +149,7 @@ export default class GameRoom implements Party.Server {
       case 'PAY_JAIL_FINE':
         return payJailFine(state)
       case 'USE_JAIL_CARD':
-        return useJailCard(state)
+        return applyJailCard(state)
       case 'PLACE_BID':
         return placeBid(state, playerId, action.amount)
       case 'END_TURN':

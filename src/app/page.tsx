@@ -1,18 +1,26 @@
+// Deterministic so server and client render identically (no hydration mismatch)
+const STARS = Array.from({ length: 80 }, (_, i) => ({
+  size: 1 + (i % 3) * 0.75,
+  left: (i * 1.618033) % 100,
+  top: (i * 2.718281) % 100,
+  opacity: 0.1 + (i % 7) * 0.1,
+}))
+
 export default function Home() {
   return (
     <main className="min-h-screen flex flex-col items-center justify-center bg-[#020408] relative overflow-hidden">
       {/* Star field */}
       <div className="fixed inset-0 -z-10 pointer-events-none">
-        {Array.from({ length: 80 }).map((_, i) => (
+        {STARS.map((star, i) => (
           <div
             key={i}
             className="absolute rounded-full bg-white"
             style={{
-              width: `${Math.random() * 2 + 1}px`,
-              height: `${Math.random() * 2 + 1}px`,
-              left: `${(i * 1.618033) % 100}%`,
-              top: `${(i * 2.718281) % 100}%`,
-              opacity: 0.1 + (i % 7) * 0.1,
+              width: `${star.size}px`,
+              height: `${star.size}px`,
+              left: `${star.left}%`,
+              top: `${star.top}%`,
+              opacity: star.opacity,
             }}
           />
         ))}
