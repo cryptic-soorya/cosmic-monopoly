@@ -1,0 +1,249 @@
+// ─── Core Enums ──────────────────────────────────────────────────────────────
+
+export type TokenType = 'ship' | 'planet' | 'rocket' | 'satellite' | 'comet'
+
+export type SquareType =
+  | 'property'
+  | 'railroad'
+  | 'utility'
+  | 'tax'
+  | 'chance'
+  | 'community_chest'
+  | 'go'
+  | 'jail'
+  | 'free_parking'
+  | 'go_to_jail'
+
+export type ColorGroup =
+  | 'brown'
+  | 'light_blue'
+  | 'pink'
+  | 'orange'
+  | 'red'
+  | 'yellow'
+  | 'green'
+  | 'dark_blue'
+
+export type BotDifficulty = 'easy' | 'medium' | 'hard'
+
+export type GamePhase = 'lobby' | 'playing' | 'game_over'
+
+// ─── Player ──────────────────────────────────────────────────────────────────
+
+export interface Player {
+  id: string
+  name: string
+  isBot: boolean
+  botDifficulty?: BotDifficulty
+  token: TokenType
+  position: number
+  cash: number
+  properties: string[]
+  inJail: boolean
+  jailTurns: number
+  getOutOfJailCards: number
+  isBankrupt: boolean
+  isActive: boolean
+}
+
+// ─── Board Squares ────────────────────────────────────────────────────────────
+
+export interface Property {
+  id: string
+  squareIndex: number
+  name: string
+  colorGroup: ColorGroup
+  price: number
+  rents: [number, number, number, number, number, number]
+  houseCost: number
+  hotelCost: number
+  mortgageValue: number
+  ownerId: string | null
+  houses: number
+  hasHotel: boolean
+  isMortgaged: boolean
+}
+
+export interface Railroad {
+  id: string
+  squareIndex: number
+  name: string
+  price: number
+  mortgageValue: number
+  ownerId: string | null
+  isMortgaged: boolean
+}
+
+export interface Utility {
+  id: string
+  squareIndex: number
+  name: string
+  price: number
+  mortgageValue: number
+  ownerId: string | null
+  isMortgaged: boolean
+}
+
+export interface Square {
+  index: number
+  type: SquareType
+  name: string
+  propertyId?: string
+}
+
+// ─── Cards ────────────────────────────────────────────────────────────────────
+
+export type CardEffect =
+  | { type: 'advance_to'; position: number; collectGo: boolean }
+  | { type: 'advance_to_nearest'; squareType: 'railroad' | 'utility' }
+  | { type: 'go_to_jail' }
+  | { type: 'collect'; amount: number }
+  | { type: 'pay'; amount: number }
+  | { type: 'collect_from_players'; amount: number }
+  | { type: 'pay_to_players'; amount: number }
+  | { type: 'pay_per_house'; houseAmount: number; hotelAmount: number }
+  | { type: 'get_out_of_jail_free' }
+  | { type: 'move_back'; spaces: number }
+
+export interface Card {
+  id: string
+  deck: 'chance' | 'community'
+  text: string
+  effect: CardEffect
+}
+
+// ─── Trade ────────────────────────────────────────────────────────────────────
+
+export interface TradeOffer {
+  id: string
+  fromPlayerId: string
+  toPlayerId: string
+  giving: {
+    properties: string[]
+    cash: number
+    getOutOfJailCards: number
+  }
+  receiving: {
+    properties: string[]
+    cash: number
+    getOutOfJailCards: number
+  }
+  status: 'pending' | 'accepted' | 'rejected' | 'countered'
+}
+
+// ─── Auction ─────────────────────────────────────────────────────────────────
+
+export interface Auction {
+  squareId: string
+  currentBid: number
+  currentBidderId: string | null
+  participants: string[]
+  endTime: number
+}
+
+// ─── Game Log ─────────────────────────────────────────────────────────────────
+
+export interface LogEntry {
+  id: string
+  timestamp: number
+  playerId: string | null
+  message: string
+  type: 'roll' | 'move' | 'buy' | 'rent' | 'card' | 'trade' | 'build' | 'bankrupt' | 'jail' | 'system'
+}
+
+// ─── Game Settings ────────────────────────────────────────────────────────────
+
+export interface GameSettings {
+  maxPlayers: number
+  startingCash: number
+  freeParkingJackpot: boolean
+  auctionEnabled: boolean
+  speedMode: boolean
+  maxTurnMinutes: number | null
+}
+
+// ─── Game State ───────────────────────────────────────────────────────────────
+
+export interface GameState {
+  roomId: string
+  phase: GamePhase
+  players: Player[]
+  currentPlayerIndex: number
+  dice: [number, number]
+  lastRoll: [number, number] | null
+  doublesCount: number
+  properties: Record<string, Property>
+  railroads: Record<string, Railroad>
+  utilities: Record<string, Utility>
+  chanceCards: Card[]
+  communityCards: Card[]
+  chanceDiscardPile: Card[]
+  communityDiscardPile: Card[]
+  freeParking: number
+  activeAuction: Auction | null
+  activeTrade: TradeOffer | null
+  winner: string | null
+  turnCount: number
+  log: LogEntry[]
+  settings: GameSettings
+  hasRolled: boolean
+  mustEndTurn: boolean
+}
+
+// ─── Game Actions ─────────────────────────────────────────────────────────────
+
+export type GameAction =
+  | { type: 'ROLL_DICE' }
+  | { type: 'BUY_PROPERTY'; squareId: string }
+  | { type: 'DECLINE_PROPERTY' }
+  | { type: 'BUILD_HOUSE'; squareId: string }
+  | { type: 'BUILD_HOTEL'; squareId: string }
+  | { type: 'MORTGAGE_PROPERTY'; squareId: string }
+  | { type: 'UNMORTGAGE_PROPERTY'; squareId: string }
+  | { type: 'PAY_JAIL_FINE' }
+  | { type: 'USE_JAIL_CARD' }
+  | { type: 'PROPOSE_TRADE'; offer: Omit<TradeOffer, 'id' | 'status'> }
+  | { type: 'RESPOND_TO_TRADE'; tradeId: string; response: 'accept' | 'reject' }
+  | { type: 'PLACE_BID'; amount: number }
+  | { type: 'END_TURN' }
+  | { type: 'DECLARE_BANKRUPTCY' }
+
+// ─── Multiplayer Messages ─────────────────────────────────────────────────────
+
+export type ServerMessage =
+  | { type: 'GAME_STATE'; state: GameState }
+  | { type: 'ACTION_RESULT'; action: GameAction; newState: GameState }
+  | { type: 'PLAYER_JOINED'; player: Player }
+  | { type: 'PLAYER_LEFT'; playerId: string }
+  | { type: 'CHAT'; playerId: string; message: string }
+  | { type: 'ERROR'; message: string }
+
+export type ClientMessage =
+  | { type: 'JOIN'; playerName: string; token: TokenType }
+  | { type: 'ACTION'; action: GameAction }
+  | { type: 'CHAT'; message: string }
+  | { type: 'REQUEST_STATE' }
+
+// ─── Bot AI Types ─────────────────────────────────────────────────────────────
+
+export interface CompressedState {
+  botName: string
+  cash: number
+  assets: string
+  boardSummary: string
+}
+
+export interface BotDecision {
+  action: GameAction
+  reasoning?: string
+}
+
+// ─── UI / Component Types ─────────────────────────────────────────────────────
+
+export interface RoomInfo {
+  roomId: string
+  playerCount: number
+  maxPlayers: number
+  phase: GamePhase
+  hostName: string
+}

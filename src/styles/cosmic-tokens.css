@@ -1,0 +1,57 @@
+:root {
+  /* Background colors */
+  --cosmic-void: #020408;
+  --cosmic-deep: #060d1a;
+  --cosmic-surface: #0d1b2e;
+  --cosmic-border: rgba(139, 92, 246, 0.2);
+  --cosmic-border-bright: rgba(139, 92, 246, 0.5);
+
+  /* Accent colors */
+  --cosmic-nebula: #8b5cf6;
+  --cosmic-star: #f59e0b;
+  --cosmic-nova: #ec4899;
+  --cosmic-ion: #06b6d4;
+  --cosmic-plasma: #10b981;
+  --cosmic-danger: #ef4444;
+
+  /* Glow effects */
+  --glow-nebula: 0 0 20px rgba(139, 92, 246, 0.4);
+  --glow-star: 0 0 20px rgba(245, 158, 11, 0.4);
+  --glow-nova: 0 0 20px rgba(236, 72, 153, 0.4);
+  --glow-ion: 0 0 20px rgba(6, 182, 212, 0.4);
+  --glow-plasma: 0 0 20px rgba(16, 185, 129, 0.4);
+  --glow-danger: 0 0 20px rgba(239, 68, 68, 0.4);
+
+  /* Typography */
+  --font-display: 'Orbitron', monospace;
+  --font-body: 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  /* Spacing scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  /* Border radius */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+
+  /* Transitions */
+  --transition-fast: 150ms ease;
+  --transition-base: 250ms ease;
+  --transition-slow: 400ms ease;
+
+  /* Z-index layers */
+  --z-board: 1;
+  --z-tokens: 10;
+  --z-ui: 100;
+  --z-modal: 200;
+  --z-toast: 300;
+}

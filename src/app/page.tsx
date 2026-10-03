@@ -1,65 +1,56 @@
-import Image from "next/image";
-
 export default function Home() {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <main className="min-h-screen flex flex-col items-center justify-center bg-[#020408] relative overflow-hidden">
+      {/* Star field */}
+      <div className="fixed inset-0 -z-10 pointer-events-none">
+        {Array.from({ length: 80 }).map((_, i) => (
+          <div
+            key={i}
+            className="absolute rounded-full bg-white"
+            style={{
+              width: `${Math.random() * 2 + 1}px`,
+              height: `${Math.random() * 2 + 1}px`,
+              left: `${(i * 1.618033) % 100}%`,
+              top: `${(i * 2.718281) % 100}%`,
+              opacity: 0.1 + (i % 7) * 0.1,
+            }}
+          />
+        ))}
+      </div>
+
+      <div className="flex flex-col items-center gap-6 z-10 text-center px-4">
+        {/* Pulsing nebula dot */}
+        <div className="w-4 h-4 rounded-full bg-[#8b5cf6] shadow-[0_0_30px_rgba(139,92,246,0.9)] animate-pulse" />
+
+        <h1
+          className="text-5xl md:text-7xl font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-[#8b5cf6] via-[#ec4899] to-[#06b6d4] uppercase leading-tight"
+          style={{ fontFamily: "var(--font-orbitron, 'Orbitron', monospace)" }}
+        >
+          Cosmic Monopoly
+        </h1>
+
+        <p
+          className="text-slate-400 text-base md:text-lg tracking-[0.3em] uppercase"
+          style={{ fontFamily: "var(--font-inter, 'Inter', sans-serif)" }}
+        >
+          The universe is yours to own
+        </p>
+
+        <div className="mt-6 flex flex-col sm:flex-row gap-4">
+          <button
+            className="px-8 py-3 bg-[#8b5cf6] text-white text-sm tracking-widest uppercase rounded-lg shadow-[0_0_20px_rgba(139,92,246,0.4)] hover:shadow-[0_0_30px_rgba(139,92,246,0.7)] transition-shadow font-semibold"
+            style={{ fontFamily: "var(--font-orbitron, 'Orbitron', monospace)" }}
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            Play Now
+          </button>
+          <button
+            className="px-8 py-3 border border-[rgba(139,92,246,0.5)] text-[#8b5cf6] text-sm tracking-widest uppercase rounded-lg hover:border-[rgba(139,92,246,0.9)] transition-colors"
+            style={{ fontFamily: "var(--font-orbitron, 'Orbitron', monospace)" }}
           >
-            Documentation
-          </a>
+            How to Play
+          </button>
         </div>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }

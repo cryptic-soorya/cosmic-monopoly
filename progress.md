@@ -1,0 +1,141 @@
+# progress.md — Cosmic Monopoly
+
+_Last audit: 2026-10-04. Companion to `plan.md` (what we intend) — this file is what is actually true._
+
+## TL;DR
+
+Engine (Phase 1) is solid on rules and well tested. Server/hook/store (Phase 2) exist but are a
+**prototype**: they type-check, but have exploitable validation holes, a double-landing bug, and
+broken reconnect. Nothing from Phase 3 onward exists yet (the landing page is a placeholder).
+**Nothing is committed** — the repo has one commit ("Initial commit from Create Next App").
+
+| Check | Result |
+|---|---|
+| `npm run type-check` | ✅ pass |
+| `npm test` | ✅ 89/89 (engine only; no server/store/hook tests) |
+| `npm run lint` | ❌ 10 errors, 4 warnings |
+| `npm run test:bots` | ❌ "no tests found" (no `src/game/bot/` yet) |
+| Partykit dev server run end-to-end | ⚠️ not verified in this audit |
+| Git | ❌ all work uncommitted; `.env.example` is gitignored |
+
+## Phase status
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 Setup | deps, tokens, fonts, partykit.json, .env.example | ✅ mostly. ❌ no Vercel/Partykit deploy, `.env.example` can't be committed (see #H1) |
+| 1 Engine | types, board, cards, engine, tests | ✅ done, with rule gaps (see Engine gaps) |
+| 2 Partykit | server, `usePartykit`, store | 🟡 prototype — blockers below |
+| 3 Bots | easy/medium/hard, `/api/ai-move` | ⬜ not started (`maybeRunBotTurn` is a stub, `party/server.ts:174`) |
+| 4 3D board | Board3D, tokens, dice | ⬜ not started |
+| 5 Game UI | panels, modals, log | ⬜ not started |
+| 6 Lobby | create/join/start | ⬜ not started (server has no START_GAME or bot-slot message) |
+| 7 Landing | Hero, scroll, features | ⬜ placeholder page only |
+| 8–9 | polish, deploy | ⬜ |
+
+---
+
+## Issues found
+
+Verified = reproduced against the real `GameRoom` class with a throwaway probe test (since deleted).
+
+### 🔴 Blockers (server correctness / cheating)
+
+| # | Issue | Where | Evidence |
+|---|---|---|---|
+| B1 | **Double landing on ROLL_DICE.** `rollDice()` already moves + lands; server calls `handleSquareLanding` again → rent/tax/cards applied twice. | `party/server.ts:135-137` | Verified: landing on $200 tax leaves $1100, should be $1300 |
+| B2 | **Can buy any property from anywhere.** `buyProperty` checks cash and ownership, not that the player is standing on the square or that a purchase is pending. | `engine.ts:454`, `server.ts:139` | Verified: player at GO buys Event Horizon |
+| B3 | **Trade has no authorization.** Responder isn't checked against `toPlayerId`; proposer isn't checked against sender; assets/cash aren't checked for ownership or sufficiency; houses not blocked. A proposer can accept their own offer. | `server.ts:161-167` | Verified: A proposes "receive B's Event Horizon for nothing", self-accepts, A owns it |
+| B4 | **No turn-phase validation.** `END_TURN` works without rolling; ROLL_DICE works while a roll is already resolved/`mustEndTurn`; actions allowed in `lobby` and after `game_over`. | `server.ts:101-130` | Verified: end turn without rolling advances turn; roll accepted in lobby |
+| B5 | **Reconnect is broken.** Player id = connection id; `onClose` deletes the mapping; client never re-sends JOIN after `open`; page refresh creates a new id. A dropped player can't act and (client-side) gets removed from `players`, shifting indexes. | `server.ts:44,91`, `usePartykit.ts:23-29`, `gameStore.ts:46-50` | code read |
+| B6 | **No start / host / capacity logic.** Anyone can join mid-game, no max-player check, no START_GAME, no bot slots, no host concept. | `server.ts:75-95` | code read |
+| B7 | **No buy → decline → auction flow.** `DECLINE_PROPERTY` returns same state → client gets "Illegal action". `startAuction` is never called; auctions have no resolution (no winner/transfer/timeout). | `server.ts:141`, `engine.ts:876-909` | Verified: DECLINE → `ERROR Illegal action` |
+| B8 | **State is memory-only.** CLAUDE.md promises "room persists 24h"; nothing writes to `room.storage`. A server restart/eviction loses the game. | `server.ts:32` | code read |
+
+### 🟠 Engine rule gaps
+
+- **Debt handling:** `payRent` bankrupts instantly if cash < rent — player never gets to mortgage/sell/trade first. `payTax` (tax, cards, jail fine) lets cash go **negative** with no bankruptcy check (`engine.ts:110-119`).
+- **No sell-house / sell-hotel** action → can't raise cash by the standard route. Hotel→houses downgrade also missing.
+- **No house/hotel supply limit** (32 / 12). Building ignores mortgaged siblings in the group. `buildHotel` skips the even-build check.
+- **Bankruptcy transfer:** mortgages are cleared on transfer (standard: creditor keeps mortgage, pays 10%). Bankrupt-to-bank properties aren't auctioned.
+- **Bankrupt current player on doubles** can keep rolling (`hasRolled:false` returned regardless of bankruptcy, `engine.ts:363`).
+- **Used Get Out of Jail Free cards never return to a deck** — `drawCard` removes it from the discard (`engine.ts:864-871`) and `useJailCard` never puts it back, so each deck permanently shrinks to 15 cards after a use. (Empty-deck crash is not reachable: only one GOOJF per deck.)
+- **Dual source of truth:** ownership lives in `Property.ownerId` *and* `Player.properties[]`. Every transfer path must update both; one missed path = desync. Prefer deriving one from the other.
+- **Settings not wired:** `settings.startingCash` doesn't set player cash (`createPlayer` has its own default); `speedMode`, `maxTurnMinutes`, `auctionEnabled` are unused.
+- Jail card with GOOJF + doubles-in-jail flow exists but `PAY_JAIL_FINE`/`USE_JAIL_CARD` don't require `!hasRolled`.
+- Dead code: `passGo` in `applyCardEffect` (`engine.ts:136-141`). `useJailCard` is named like a React hook → trips `react-hooks/rules-of-hooks` (`server.ts:154`); rename `applyJailCard`.
+- Fixed utility-card rent uses last roll instead of a fresh roll (acceptable simplification — document it).
+
+### 🟡 Client / tooling / hygiene
+
+- **H1** `.gitignore` has `.env*` → `.env.example` is ignored (CLAUDE.md says commit it). Add `!.env.example`. Also ignore `.partykit/`.
+- **H2** Lint errors: `Math.random()` during render in `page.tsx:11-12` (also a **hydration mismatch** risk); 7× `prefer-const` in `engine.ts`/`server.ts`; hook-naming error above. 7 are auto-fixable.
+- **H3** `usePartykit.ts:34` — unguarded `JSON.parse` of server data; no reconnect-and-rejoin; no backoff/UI state beyond `isConnected`.
+- **H4** `gameStore.playerJoined/playerLeft` mutate local state out-of-band from the server. Server should be the only writer (`GAME_STATE` only); drop those two reducers or make them presence-only.
+- **H5** `page.tsx` hardcodes hex colors and uses inline `style` — against two CLAUDE.md rules. `globals.css` also re-declares tokens inside `@theme inline`, so tokens live in two places.
+- **H6** No CI, no tests for server/store; Jest only matches `*.test.ts` (no TSX component tests).
+
+### 🧭 Doc / spec drift (CLAUDE.md + plan.md vs reality)
+
+- Stack says **Next.js 14**; installed is **16.2.4** (React 19, Tailwind 4 → there is no `tailwind.config.ts`; plan Phase 0 mentions one). `AGENTS.md` says to read `node_modules/next/dist/docs/` before writing Next code — do that before building routes.
+- **Gemini:** docs say `gemini-1.5-flash`. I believe 1.5 models are retired and `@google/generative-ai` is the legacy SDK (successor `@google/genai`). **Verify current model id + SDK before Phase 3.**
+- CLAUDE.md lists `hooks/useBotTurn.ts` (client orchestration) but also says "bot turns are computed server-side". Pick server-side; drop the hook from the tree.
+- "Never use `useEffect` for game logic" vs `usePartykit` using `useEffect` for the socket — fine (it's I/O, not rules), but the rule should say so.
+- CLAUDE.md says dice = physics-simulated and "read final face"; with a server-authoritative engine, physics must be **cosmetic** (server picks the roll, client animates to it).
+- `Rapier` is in deps (WASM, heavy) against a <500kb JS target; see brainstorm #6.
+- Rate limit "1 req/3s per room" in a **stateless Vercel route** can't be enforced reliably (see brainstorm #5).
+
+---
+
+## Brainstorm — proposed changes (not yet decided)
+
+1. **Explicit turn state machine** instead of `hasRolled` + `mustEndTurn`:
+   `pre_roll → moving → awaiting_buy → auction → post_roll → debt → game_over` (+ `pending_card`).
+   Fixes B2/B4/B7 structurally and gives UI + bots an unambiguous "what can I do now".
+2. **One shared reducer:** `engine.applyAction(state, playerId, action) → {state, error?}` and
+   `getLegalActions(state, playerId)`. Server becomes ~30 lines of dispatch; bots pick from legal
+   actions; UI enables buttons from the same list; tests hit one entry point.
+3. **Identity vs connection:** persistent `playerId` (localStorage) passed as PartySocket `id`;
+   `connected` flag on Player; disconnect ≠ leave. Auto-skip or bot-takeover after N seconds.
+4. **Lobby on the server:** host = first joiner; `CONFIGURE`, `ADD_BOT`, `START_GAME`; capacity 2–5; lock after start (spectators later, if ever).
+5. **Gemini plumbing:** bots run inside Partykit, so Partykit → Vercel `/api/ai-move` → Gemini.
+   Options: (a) keep the proxy, require `PARTYKIT_SECRET` header, rate-limit **in Partykit** (it's stateful);
+   (b) call Gemini directly from Partykit (key as Partykit env secret) and drop the route.
+   Either satisfies "never from the client". (a) matches CLAUDE.md; (b) is less moving parts.
+6. **Skip Rapier.** Server decides dice; client plays a GSAP/spring tumble ending on the known faces.
+   Saves a WASM dependency and removes the physics-vs-authoritative-roll desync problem.
+7. **Hard bot = heuristics first, LLM as flavor.** A good trade evaluator (monopoly completion, group
+   scarcity, cash need) will beat an LLM on correctness. Use Gemini for tie-breaks, structured-JSON
+   accept/reject + a one-line "personality" taunt shown in the log. Always fall back to Medium.
+8. **Bot pacing:** bot steps run on a timer (≈600–900ms each, via alarm/`setTimeout`), one broadcast
+   per step, so humans can follow what happened — not one instant mega-update.
+9. **Debt phase:** when you owe more than your cash, enter `debt` (owed amount + creditor); you may
+   mortgage/sell/trade; bots auto-liquidate cheapest-first; declare bankruptcy only if assets can't cover.
+10. **Simulation tests:** run N thousand bot-vs-bot games asserting invariants — total money conserved
+    (± bank flows), `Player.properties` ⇔ `ownerId` consistent, cash never negative, houses ≤ supply,
+    every game terminates. Cheapest way to find engine bugs the unit tests don't imagine.
+11. **Reorder to a thin vertical slice.** Right now first playable = Phase 5. Proposed:
+    engine/server fixes → plain unstyled HUD (buttons + log) → two tabs play a full game → Easy bot →
+    3D board → Medium/Hard → landing → polish. Catches design mistakes while they're cheap.
+12. **Scope check** (plan says "for you and your sister"): undo, spectators, pause, sound, Lighthouse 90+
+    are all deferrable. Core = reliable game + bots + good-looking board.
+
+## Open questions for you
+
+- Gemini: proxy-with-secret (a) or direct-from-Partykit (b)?
+- OK to drop Rapier (cosmetic dice)?
+- OK to reorder to the vertical-slice plan (#11)?
+- Disconnect policy: wait N seconds then auto-skip, or bot takeover?
+- Should I make a WIP commit of the current work now (and fix `.gitignore` first)?
+
+## Suggested next steps (in order, once agreed)
+
+1. WIP commit + fix `.gitignore` (`!.env.example`, `.partykit/`).
+2. Lint clean-up (7 auto-fixable), rename `useJailCard`, fix `page.tsx` star field (deterministic values or client-only).
+3. Turn state machine + `applyAction`/`getLegalActions` in engine, with tests for B1–B4, B7.
+4. Server rewrite on top of the reducer: identity, lobby/START, persistence, trade validation, server-level tests.
+5. Debt phase, sell-house, supply limits, bankruptcy rules; simulation test harness.
+6. Minimal HUD → two-tab playthrough → bots.
+
+## Changelog
+
+- 2026-10-04 — first audit; created this file.
