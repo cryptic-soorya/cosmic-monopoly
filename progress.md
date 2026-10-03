@@ -12,7 +12,7 @@ Work is committed (WIP + cleanup commits). **Phase 1.5 (turn state machine + `ap
 | Check | Result |
 |---|---|
 | `npm run type-check` | ✅ pass |
-| `npm test` | ✅ 145/145 (engine 90 + actions 55; no server/store/hook tests yet) |
+| `npm test` | ✅ 249/249 (engine, actions, Phase 1.6 rules, chaos, simulation; no server/store/hook tests yet) |
 | `npm run lint` | ✅ clean (fixed 2026-10-04) |
 | `npm run test:bots` | ❌ "no tests found" (no `src/game/bot/` yet) |
 | Partykit dev server run end-to-end | ⚠️ not verified in this audit |
@@ -24,6 +24,7 @@ Work is committed (WIP + cleanup commits). **Phase 1.5 (turn state machine + `ap
 |---|---|---|
 | 0 Setup | deps, tokens, fonts, partykit.json, .env.example | ✅ mostly. ❌ no Vercel/Partykit deploy, `.env.example` can't be committed (see #H1) |
 | 1 Engine | types, board, cards, engine, tests | ✅ done, with rule gaps (see Engine gaps) |
+| 1.6 Rule gaps | debt, selling, supply, mortgages on bankruptcy, GOOJF recycling, settings, ownership | ✅ done 2026-10-04 |
 | 1.5 Reducer | turn state machine, `applyAction`, `getLegalActions` | ✅ done 2026-10-04 (fixes B1–B4, B7). Server now dispatches via `applyAction` |
 | 2 Partykit | server, `usePartykit`, store | 🟡 prototype — blockers below |
 | 3 Bots | easy/medium/hard, `/api/ai-move` | ⬜ not started (`maybeRunBotTurn` is a stub, `party/server.ts:174`) |
@@ -139,3 +140,4 @@ Verified = reproduced against the real `GameRoom` class with a throwaway probe t
 - 2026-10-04 — first audit; created this file.
 - 2026-10-04 — decisions recorded; WIP commit; lint clean (H1, H2 done; `useJailCard` → `applyJailCard`; dead `passGo` removed; star field made deterministic).
 - 2026-10-04 — Phase 1.5 done: `GameState.turnPhase` replaces `hasRolled`/`mustEndTurn`; new `src/game/actions.ts` (`applyAction`, `getLegalActions`, `validateTrade`); engine gained `settleAfterRoll`/`continueTurn`/`getPendingPurchase`, `passAuction`/`closeAuction`, stricter `placeBid`; `rollDice` no longer double-lands; server dispatches via `applyAction` + minimal `START_GAME`; 55 new tests (B1–B4, B7, doubles, jail, bankruptcy, legal actions). Known leftovers from this step: server doesn't yet run an auction timeout; mid-game joins still allowed (B6); `debt` turn phase reserved but unused.
+- 2026-10-04 — Phase 1.6 done: `debts` queue + `debt` turn phase, `SELL_HOUSE`/`SELL_HOTEL`, 32/12 supply, build/mortgage group rules, mortgage-keeping on bankruptcy, GOOJF recycling (`returnJailCards`), `setOwner` single ownership writer, `startingCash`/speed/`maxTurnMinutes` wired, `checkInvariants`/`netWorth`/`checkTimeLimit`, simulation tests. See plan.md for the remaining simplifications. Engine-gap section above is now historical.

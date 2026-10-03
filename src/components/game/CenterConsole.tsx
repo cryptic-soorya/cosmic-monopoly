@@ -35,8 +35,10 @@ function statusLine(state: GameState): string {
       return 'Auction in progress'
     case 'post_roll':
       return `Landed on ${square.name} — manage assets or end turn`
-    case 'debt':
-      return 'Raise funds to settle your debt'
+    case 'debt': {
+      const owed = state.debts.reduce((n, d) => n + d.amount, 0)
+      return `${current.name} owes ${fmtMoney(owed)} (has ${fmtMoney(current.cash)}) — mortgage, sell buildings or trade; otherwise declare bankruptcy`
+    }
     case 'game_over':
       return 'Game over'
   }

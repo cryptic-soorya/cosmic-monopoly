@@ -343,13 +343,16 @@ describe('payRent', () => {
     expect(result.players[0].cash).toBe(1500)
   })
 
-  test('player goes bankrupt if they cannot afford rent', () => {
+  test('rent the payer cannot afford becomes a debt (no instant bankruptcy, no negative cash)', () => {
     const state = makeState({
       players: [makePlayer('p1', { cash: 50 }), makePlayer('p2')],
     })
     const result = payRent(state, 'p1', 'p2', 1000)
-    expect(result.players[0].isBankrupt).toBe(true)
-    expect(result.players[1].cash).toBe(1550) // got p1's last $50
+    expect(result.players[0].isBankrupt).toBe(false)
+    expect(result.players[0].cash).toBe(50)
+    expect(result.players[1].cash).toBe(1500)
+    expect(result.turnPhase).toBe('debt')
+    expect(result.debts).toEqual([expect.objectContaining({ debtorId: 'p1', creditorId: 'p2', amount: 1000 })])
   })
 })
 

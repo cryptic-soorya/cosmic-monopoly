@@ -1,12 +1,19 @@
 import type {
   GameState, GameSettings, Player, Property, Railroad, Utility,
-  Card, LogEntry, TradeOffer, ColorGroup,
+  Card, LogEntry, TradeOffer, ColorGroup, Debt,
 } from './types'
 import {
   SQUARES, INITIAL_PROPERTIES, INITIAL_RAILROADS, INITIAL_UTILITIES,
   COLOR_GROUPS, RAILROAD_INDEXES, UTILITY_INDEXES,
 } from './board-data'
-import { createShuffledChanceDeck, createShuffledCommunityDeck } from './cards'
+import {
+  createShuffledChanceDeck, createShuffledCommunityDeck, shuffleDeck,
+  CHANCE_CARDS, COMMUNITY_CARDS,
+} from './cards'
+
+// Bank supply of buildings (standard Monopoly)
+export const HOUSE_SUPPLY = 32
+export const HOTEL_SUPPLY = 12
 
 // ─── Private Helpers ──────────────────────────────────────────────────────────
 
@@ -56,6 +63,23 @@ function ownsFullGroup(state: GameState, playerId: string, colorGroup: ColorGrou
   return props.length > 0 && props.every(p => p.ownerId === playerId)
 }
 
+// Houses count 1-4, a hotel counts 5 (a hotel is stored as houses: 0, hasHotel: true)
+function buildLevel(p: Property): number {
+  return p.hasHotel ? 5 : p.houses
+}
+
+function housesInUse(state: GameState): number {
+  return Object.values(state.properties).reduce((n, p) => n + p.houses, 0)
+}
+
+function hotelsInUse(state: GameState): number {
+  return Object.values(state.properties).filter(p => p.hasHotel).length
+}
+
+function groupHasBuildings(state: GameState, colorGroup: ColorGroup): boolean {
+  return getGroupProperties(state, colorGroup).some(p => p.houses > 0 || p.hasHotel)
+}
+
 function countRailroadsOwned(state: GameState, ownerId: string): number {
   return Object.values(state.railroads).filter(r => r.ownerId === ownerId && !r.isMortgaged).length
 }
@@ -101,21 +125,110 @@ function transferFunds(
   }
 }
 
+// ─── Ownership (single writer) ────────────────────────────────────────────────
+// Ownership is stored twice (`asset.ownerId` and `Player.properties`). Every change goes
+// through setOwner so the two can never disagree.
+
+type AssetPatch = Partial<Pick<Property, 'ownerId' | 'isMortgaged'>>
+
+function patchAsset(state: GameState, id: string, patch: AssetPatch): GameState {
+  if (state.properties[id]) {
+    return { ...state, properties: { ...state.properties, [id]: { ...state.properties[id], ...patch } } }
+  }
+  if (state.railroads[id]) {
+    return { ...state, railroads: { ...state.railroads, [id]: { ...state.railroads[id], ...patch } } }
+  }
+  if (state.utilities[id]) {
+    return { ...state, utilities: { ...state.utilities, [id]: { ...state.utilities[id], ...patch } } }
+  }
+  return state
+}
+
+function patchProperty(state: GameState, id: string, patch: Partial<Property>): GameState {
+  const prop = state.properties[id]
+  return prop ? { ...state, properties: { ...state.properties, [id]: { ...prop, ...patch } } } : state
+}
+
+function setOwner(state: GameState, assetId: string, newOwnerId: string | null): GameState {
+  const asset = getAsset(state, assetId)
+  if (!asset) return state
+  const prevOwnerId = asset.ownerId
+  let s = patchAsset(state, assetId, { ownerId: newOwnerId })
+  s = {
+    ...s,
+    players: s.players.map(p => {
+      if (p.id === prevOwnerId) return { ...p, properties: p.properties.filter(id => id !== assetId) }
+      if (p.id === newOwnerId) return { ...p, properties: [...p.properties.filter(id => id !== assetId), assetId] }
+      return p
+    }),
+  }
+  return s
+}
+
+// ─── Payments & Debt ──────────────────────────────────────────────────────────
+
+interface Charge {
+  debtorId: string
+  amount: number
+  creditorId: string | null // null = bank
+  splitAmong?: string[]
+  message: string
+  logType: LogEntry['type']
+}
+
+function payNow(state: GameState, debt: Debt): GameState {
+  let s = state
+  if (debt.splitAmong && debt.splitAmong.length > 0) {
+    // `amount` is built as share × payees, so the split is exact
+    const share = Math.floor(debt.amount / debt.splitAmong.length)
+    for (const id of debt.splitAmong) s = transferFunds(s, debt.debtorId, id, share)
+  } else if (debt.creditorId) {
+    s = transferFunds(s, debt.debtorId, debt.creditorId, debt.amount)
+  } else {
+    s = transferFunds(s, debt.debtorId, null, debt.amount)
+    if (s.settings.freeParkingJackpot) s = { ...s, freeParking: s.freeParking + debt.amount }
+  }
+  return addLog(s, debt.debtorId, debt.message, debt.logType)
+}
+
+// Pay immediately if the debtor can cover it (and nothing is queued ahead); otherwise queue a
+// debt and put the turn in the `debt` phase. Cash can never go negative.
+function charge(state: GameState, c: Charge): GameState {
+  const debtor = state.players.find(p => p.id === c.debtorId)
+  if (!debtor) return state
+  if (c.amount <= 0) return addLog(state, c.debtorId, c.message, c.logType)
+
+  const debt: Debt = { ...c }
+  if (state.debts.length === 0 && debtor.cash >= c.amount) return payNow(state, debt)
+
+  const s = addLog(state, c.debtorId, `${debtor.name} owes $${c.amount} and must raise cash`, 'system')
+  return { ...s, debts: [...s.debts, debt], turnPhase: 'debt' }
+}
+
+function payBank(state: GameState, playerId: string, amount: number, message: string, logType: LogEntry['type']): GameState {
+  return charge(state, { debtorId: playerId, amount, creditorId: null, message, logType })
+}
+
+// Pays queued debts (oldest first) while the debtor's cash allows; once the queue is empty the
+// turn resumes. Called by applyAction after every successful action, so mortgaging, selling or
+// a trade that raises enough cash settles the debt without a separate "pay" step.
+export function settleDebts(state: GameState): GameState {
+  if (state.debts.length === 0) return state
+  let s = state
+  while (s.debts.length > 0) {
+    const [debt, ...rest] = s.debts
+    const debtor = s.players.find(p => p.id === debt.debtorId)
+    if (!debtor || debtor.isBankrupt) { s = { ...s, debts: rest }; continue }
+    if (debtor.cash < debt.amount) break
+    s = payNow({ ...s, debts: rest }, debt)
+  }
+  return s.debts.length === 0 && s.turnPhase === 'debt' ? settleAfterRoll(s) : s
+}
+
 function goToJail(state: GameState): GameState {
   const player = currentPlayer(state)
   const s = updateCurrentPlayer(state, { position: 10, inJail: true, jailTurns: 0 })
   return addLog(s, player.id, `${player.name} is sent to Jail!`, 'jail')
-}
-
-function payTax(state: GameState, playerId: string, amount: number): GameState {
-  const player = state.players.find(p => p.id === playerId)
-  if (!player) return state
-
-  let s = updatePlayer(state, playerId, { cash: player.cash - amount })
-  if (s.settings.freeParkingJackpot) {
-    s = { ...s, freeParking: s.freeParking + amount }
-  }
-  return s
 }
 
 // Find the next square index of a given type going forward from position
@@ -184,29 +297,29 @@ function applyCardEffect(state: GameState, card: Card): GameState {
       return addLog(s, player.id, `${player.name} collects $${effect.amount}`, 'card')
     }
 
-    case 'pay': {
-      const s = payTax(state, player.id, effect.amount)
-      return addLog(s, player.id, `${player.name} pays $${effect.amount}`, 'card')
-    }
+    case 'pay':
+      return payBank(state, player.id, effect.amount, `${player.name} pays $${effect.amount}`, 'card')
 
     case 'collect_from_players': {
+      // Simplification: a payer who can't cover it pays what they have (no debt phase for
+      // players whose turn it isn't), so cash never goes negative.
       let s = state
-      const activeOthers = state.players.filter(p => p.id !== player.id && !p.isBankrupt)
-      for (const other of activeOthers) {
-        s = transferFunds(s, other.id, player.id, effect.amount)
+      let total = 0
+      for (const other of state.players.filter(p => p.id !== player.id && !p.isBankrupt)) {
+        const paid = Math.min(other.cash, effect.amount)
+        s = transferFunds(s, other.id, player.id, paid)
+        total += paid
       }
-      const total = effect.amount * activeOthers.length
-      return addLog(s, player.id, `${player.name} collects $${effect.amount} from each player ($${total} total)`, 'card')
+      return addLog(s, player.id, `${player.name} collects up to $${effect.amount} from each player ($${total} total)`, 'card')
     }
 
     case 'pay_to_players': {
-      let s = state
-      const activeOthers = state.players.filter(p => p.id !== player.id && !p.isBankrupt)
-      for (const other of activeOthers) {
-        s = transferFunds(s, player.id, other.id, effect.amount)
-      }
-      const total = effect.amount * activeOthers.length
-      return addLog(s, player.id, `${player.name} pays $${effect.amount} to each player ($${total} total)`, 'card')
+      const payees = state.players.filter(p => p.id !== player.id && !p.isBankrupt).map(p => p.id)
+      const total = effect.amount * payees.length
+      return charge(state, {
+        debtorId: player.id, amount: total, creditorId: null, splitAmong: payees,
+        message: `${player.name} pays $${effect.amount} to each player ($${total} total)`, logType: 'card',
+      })
     }
 
     case 'get_out_of_jail_free': {
@@ -226,8 +339,7 @@ function applyCardEffect(state: GameState, card: Card): GameState {
       const houses = allProps.reduce((n, p) => n + (p.hasHotel ? 0 : p.houses), 0)
       const hotels = allProps.filter(p => p.hasHotel).length
       const amount = houses * effect.houseAmount + hotels * effect.hotelAmount
-      const s = payTax(state, player.id, amount)
-      return addLog(s, player.id, `${player.name} pays $${amount} for ${houses} houses and ${hotels} hotels`, 'card')
+      return payBank(state, player.id, amount, `${player.name} pays $${amount} for ${houses} houses and ${hotels} hotels`, 'card')
     }
   }
 }
@@ -243,15 +355,23 @@ const DEFAULT_SETTINGS: GameSettings = {
   maxTurnMinutes: null,
 }
 
+const SPEED_STARTING_CASH = 2000
+
 export function createInitialState(
   roomId: string,
   players: Player[],
   settings: Partial<GameSettings> = {},
 ): GameState {
+  // Wire startingCash: an explicit value (or speed mode's $2000) seeds every player's cash
+  const seedsCash = settings.startingCash !== undefined || settings.speedMode === true
+  const merged: GameSettings = { ...DEFAULT_SETTINGS, ...settings }
+  if (settings.startingCash === undefined && settings.speedMode) merged.startingCash = SPEED_STARTING_CASH
+  const seeded = seedsCash ? players.map(p => ({ ...p, cash: merged.startingCash })) : players
+
   return {
     roomId,
     phase: 'playing',
-    players,
+    players: seeded,
     currentPlayerIndex: 0,
     dice: [1, 1],
     lastRoll: null,
@@ -269,8 +389,10 @@ export function createInitialState(
     winner: null,
     turnCount: 0,
     log: [],
-    settings: { ...DEFAULT_SETTINGS, ...settings },
+    settings: merged,
     turnPhase: 'pre_roll',
+    debts: [],
+    startedAt: Date.now(),
   }
 }
 
@@ -320,10 +442,9 @@ export function rollDice(state: GameState, fixedDice?: [number, number]): GameSt
     s = updateCurrentPlayer(s, { jailTurns: newJailTurns })
 
     if (newJailTurns >= 3) {
-      // Forced out after 3 turns — pay $50 fine
-      s = payTax(s, player.id, 50)
+      // Forced out after 3 turns — pay $50 fine (becomes a debt if they can't cover it)
+      s = payBank(s, player.id, 50, `${player.name} pays $50 forced jail fine after 3 turns`, 'jail')
       s = updateCurrentPlayer(s, { inJail: false, jailTurns: 0 })
-      s = addLog(s, player.id, `${player.name} pays $50 forced jail fine after 3 turns`, 'jail')
       s = movePlayer(s, d1 + d2)
       s = handleSquareLanding(s)
     } else {
@@ -373,6 +494,7 @@ export function continueTurn(state: GameState): GameState {
   if (state.phase === 'game_over') return { ...state, turnPhase: 'game_over' }
   const player = currentPlayer(state)
   if (player.isBankrupt) return endTurn(state)
+  if (state.debts.length > 0) return { ...state, turnPhase: 'debt' }
   const rollsAgain = state.doublesCount > 0 && !player.inJail
   return { ...state, turnPhase: rollsAgain ? 'pre_roll' : 'post_roll' }
 }
@@ -381,6 +503,7 @@ export function continueTurn(state: GameState): GameState {
 export function settleAfterRoll(state: GameState): GameState {
   if (state.phase === 'game_over') return { ...state, turnPhase: 'game_over' }
   if (currentPlayer(state).isBankrupt) return endTurn(state)
+  if (state.debts.length > 0) return { ...state, turnPhase: 'debt' }
   if (getPendingPurchase(state)) return { ...state, turnPhase: 'awaiting_buy' }
   return continueTurn(state)
 }
@@ -431,8 +554,7 @@ export function handleSquareLanding(state: GameState): GameState {
       // Square 4 = Income Tax ($200), square 38 = Luxury Tax ($75)
       const amount = square.index === 4 ? 200 : 75
       const label = square.index === 4 ? 'Income Tax' : 'Luxury Tax'
-      const s = payTax(state, player.id, amount)
-      return addLog(s, player.id, `${player.name} pays $${amount} ${label}`, 'card')
+      return payBank(state, player.id, amount, `${player.name} pays $${amount} ${label}`, 'card')
     }
 
     case 'chance': {
@@ -475,63 +597,17 @@ export function buyProperty(
   squareId: string,
 ): GameState {
   const player = state.players.find(p => p.id === playerId)
-  if (!player) return state
+  const asset = getAsset(state, squareId)
+  if (!player || !asset || asset.ownerId || asset.isMortgaged) return state
+  if (player.cash < asset.price) return state
 
-  // Try property first, then railroad, then utility
-  if (state.properties[squareId]) {
-    const prop = state.properties[squareId]
-    if (prop.ownerId || prop.isMortgaged) return state
-    if (player.cash < prop.price) return state
-
-    let s: GameState = {
-      ...state,
-      properties: {
-        ...state.properties,
-        [squareId]: { ...prop, ownerId: playerId },
-      },
-    }
-    s = updatePlayer(s, playerId, {
-      cash: player.cash - prop.price,
-      properties: [...player.properties, squareId],
-    })
-    return addLog(s, playerId, `${player.name} buys ${prop.name} for $${prop.price}`, 'buy')
-  }
-
-  if (state.railroads[squareId]) {
-    const rr = state.railroads[squareId]
-    if (rr.ownerId) return state
-    if (player.cash < rr.price) return state
-
-    let s: GameState = {
-      ...state,
-      railroads: { ...state.railroads, [squareId]: { ...rr, ownerId: playerId } },
-    }
-    s = updatePlayer(s, playerId, {
-      cash: player.cash - rr.price,
-      properties: [...player.properties, squareId],
-    })
-    return addLog(s, playerId, `${player.name} buys ${rr.name} for $${rr.price}`, 'buy')
-  }
-
-  if (state.utilities[squareId]) {
-    const util = state.utilities[squareId]
-    if (util.ownerId) return state
-    if (player.cash < util.price) return state
-
-    let s: GameState = {
-      ...state,
-      utilities: { ...state.utilities, [squareId]: { ...util, ownerId: playerId } },
-    }
-    s = updatePlayer(s, playerId, {
-      cash: player.cash - util.price,
-      properties: [...player.properties, squareId],
-    })
-    return addLog(s, playerId, `${player.name} buys ${util.name} for $${util.price}`, 'buy')
-  }
-
-  return state
+  let s = setOwner(state, squareId, playerId)
+  s = updatePlayer(s, playerId, { cash: player.cash - asset.price })
+  return addLog(s, playerId, `${player.name} buys ${asset.name} for $${asset.price}`, 'buy')
 }
 
+// Rent the payer can't cover becomes a debt to the owner (they may mortgage / sell / trade,
+// or go bankrupt to the owner) instead of an instant bankruptcy.
 export function payRent(
   state: GameState,
   payerId: string,
@@ -541,14 +617,10 @@ export function payRent(
   const payer = state.players.find(p => p.id === payerId)
   const owner = state.players.find(p => p.id === ownerId)
   if (!payer || !owner || amount <= 0) return state
-
-  if (payer.cash < amount) {
-    // Player can't pay — bankrupt to the owner
-    return declareBankruptcy(state, payerId, ownerId)
-  }
-
-  const s = transferFunds(state, payerId, ownerId, amount)
-  return addLog(s, payerId, `${payer.name} pays $${amount} rent to ${owner.name}`, 'rent')
+  return charge(state, {
+    debtorId: payerId, amount, creditorId: ownerId,
+    message: `${payer.name} pays $${amount} rent to ${owner.name}`, logType: 'rent',
+  })
 }
 
 export function buildHouse(
@@ -560,21 +632,17 @@ export function buildHouse(
   if (!prop || prop.ownerId !== playerId || prop.hasHotel || prop.houses >= 4) return state
   if (!ownsFullGroup(state, playerId, prop.colorGroup)) return state
 
+  const group = getGroupProperties(state, prop.colorGroup)
+  if (group.some(p => p.isMortgaged)) return state // can't build while any sibling is mortgaged
+  if (housesInUse(state) >= HOUSE_SUPPLY) return state // bank is out of houses
+
   const player = state.players.find(p => p.id === playerId)
   if (!player || player.cash < prop.houseCost) return state
 
-  // Enforce even building: this property must have the minimum house count in the group
-  const groupProps = getGroupProperties(state, prop.colorGroup)
-  const minHouses = Math.min(...groupProps.map(p => p.houses))
-  if (prop.houses > minHouses) return state
+  // Even building: this property must be at the lowest level in the group
+  if (buildLevel(prop) > Math.min(...group.map(buildLevel))) return state
 
-  let s: GameState = {
-    ...state,
-    properties: {
-      ...state.properties,
-      [squareId]: { ...prop, houses: prop.houses + 1 },
-    },
-  }
+  let s = patchProperty(state, squareId, { houses: prop.houses + 1 })
   s = updatePlayer(s, playerId, { cash: player.cash - prop.houseCost })
   return addLog(s, playerId, `${player.name} builds a house on ${prop.name}`, 'build')
 }
@@ -588,18 +656,54 @@ export function buildHotel(
   if (!prop || prop.ownerId !== playerId || prop.hasHotel || prop.houses !== 4) return state
   if (!ownsFullGroup(state, playerId, prop.colorGroup)) return state
 
+  const group = getGroupProperties(state, prop.colorGroup)
+  if (group.some(p => p.isMortgaged)) return state
+  if (group.some(p => buildLevel(p) < 4)) return state // even building: whole group needs 4+ first
+  if (hotelsInUse(state) >= HOTEL_SUPPLY) return state
+
   const player = state.players.find(p => p.id === playerId)
   if (!player || player.cash < prop.hotelCost) return state
 
-  let s: GameState = {
-    ...state,
-    properties: {
-      ...state.properties,
-      [squareId]: { ...prop, houses: 0, hasHotel: true },
-    },
-  }
+  let s = patchProperty(state, squareId, { houses: 0, hasHotel: true }) // the 4 houses return to the bank
   s = updatePlayer(s, playerId, { cash: player.cash - prop.hotelCost })
   return addLog(s, playerId, `${player.name} builds a hotel on ${prop.name}`, 'build')
+}
+
+// Selling returns half the build cost. Must sell evenly: only from the most-built property.
+export function sellHouse(
+  state: GameState,
+  playerId: string,
+  squareId: string,
+): GameState {
+  const prop = state.properties[squareId]
+  if (!prop || prop.ownerId !== playerId || prop.hasHotel || prop.houses < 1) return state
+  const group = getGroupProperties(state, prop.colorGroup)
+  if (buildLevel(prop) < Math.max(...group.map(buildLevel))) return state
+
+  const player = state.players.find(p => p.id === playerId)
+  if (!player) return state
+  const refund = Math.floor(prop.houseCost / 2)
+  let s = patchProperty(state, squareId, { houses: prop.houses - 1 })
+  s = updatePlayer(s, playerId, { cash: player.cash + refund })
+  return addLog(s, playerId, `${player.name} sells a house on ${prop.name} for $${refund}`, 'build')
+}
+
+// Hotel → 4 houses (needs 4 houses in the bank's supply).
+export function sellHotel(
+  state: GameState,
+  playerId: string,
+  squareId: string,
+): GameState {
+  const prop = state.properties[squareId]
+  if (!prop || prop.ownerId !== playerId || !prop.hasHotel) return state
+  if (housesInUse(state) + 4 > HOUSE_SUPPLY) return state
+
+  const player = state.players.find(p => p.id === playerId)
+  if (!player) return state
+  const refund = Math.floor(prop.hotelCost / 2)
+  let s = patchProperty(state, squareId, { houses: 4, hasHotel: false })
+  s = updatePlayer(s, playerId, { cash: player.cash + refund })
+  return addLog(s, playerId, `${player.name} sells the hotel on ${prop.name} for $${refund}`, 'build')
 }
 
 export function mortgageProperty(
@@ -608,45 +712,15 @@ export function mortgageProperty(
   squareId: string,
 ): GameState {
   const player = state.players.find(p => p.id === playerId)
-  if (!player) return state
+  const asset = getAsset(state, squareId)
+  if (!player || !asset || asset.ownerId !== playerId || asset.isMortgaged) return state
+  // A street can't be mortgaged while any street in its colour group has buildings
+  const prop = state.properties[squareId]
+  if (prop && groupHasBuildings(state, prop.colorGroup)) return state
 
-  if (state.properties[squareId]) {
-    const prop = state.properties[squareId]
-    if (prop.ownerId !== playerId || prop.isMortgaged || prop.houses > 0 || prop.hasHotel) return state
-
-    let s: GameState = {
-      ...state,
-      properties: { ...state.properties, [squareId]: { ...prop, isMortgaged: true } },
-    }
-    s = updatePlayer(s, playerId, { cash: player.cash + prop.mortgageValue })
-    return addLog(s, playerId, `${player.name} mortgages ${prop.name} for $${prop.mortgageValue}`, 'system')
-  }
-
-  if (state.railroads[squareId]) {
-    const rr = state.railroads[squareId]
-    if (rr.ownerId !== playerId || rr.isMortgaged) return state
-
-    let s: GameState = {
-      ...state,
-      railroads: { ...state.railroads, [squareId]: { ...rr, isMortgaged: true } },
-    }
-    s = updatePlayer(s, playerId, { cash: player.cash + rr.mortgageValue })
-    return addLog(s, playerId, `${player.name} mortgages ${rr.name} for $${rr.mortgageValue}`, 'system')
-  }
-
-  if (state.utilities[squareId]) {
-    const util = state.utilities[squareId]
-    if (util.ownerId !== playerId || util.isMortgaged) return state
-
-    let s: GameState = {
-      ...state,
-      utilities: { ...state.utilities, [squareId]: { ...util, isMortgaged: true } },
-    }
-    s = updatePlayer(s, playerId, { cash: player.cash + util.mortgageValue })
-    return addLog(s, playerId, `${player.name} mortgages ${util.name} for $${util.mortgageValue}`, 'system')
-  }
-
-  return state
+  let s = patchAsset(state, squareId, { isMortgaged: true })
+  s = updatePlayer(s, playerId, { cash: player.cash + asset.mortgageValue })
+  return addLog(s, playerId, `${player.name} mortgages ${asset.name} for $${asset.mortgageValue}`, 'system')
 }
 
 export function unmortgageProperty(
@@ -655,51 +729,14 @@ export function unmortgageProperty(
   squareId: string,
 ): GameState {
   const player = state.players.find(p => p.id === playerId)
-  if (!player) return state
+  const asset = getAsset(state, squareId)
+  if (!player || !asset || asset.ownerId !== playerId || !asset.isMortgaged) return state
+  const cost = Math.ceil(asset.mortgageValue * 1.1)
+  if (player.cash < cost) return state
 
-  if (state.properties[squareId]) {
-    const prop = state.properties[squareId]
-    if (prop.ownerId !== playerId || !prop.isMortgaged) return state
-    const cost = Math.ceil(prop.mortgageValue * 1.1)
-    if (player.cash < cost) return state
-
-    let s: GameState = {
-      ...state,
-      properties: { ...state.properties, [squareId]: { ...prop, isMortgaged: false } },
-    }
-    s = updatePlayer(s, playerId, { cash: player.cash - cost })
-    return addLog(s, playerId, `${player.name} unmortgages ${prop.name} for $${cost}`, 'system')
-  }
-
-  if (state.railroads[squareId]) {
-    const rr = state.railroads[squareId]
-    if (rr.ownerId !== playerId || !rr.isMortgaged) return state
-    const cost = Math.ceil(rr.mortgageValue * 1.1)
-    if (player.cash < cost) return state
-
-    let s: GameState = {
-      ...state,
-      railroads: { ...state.railroads, [squareId]: { ...rr, isMortgaged: false } },
-    }
-    s = updatePlayer(s, playerId, { cash: player.cash - cost })
-    return addLog(s, playerId, `${player.name} unmortgages ${rr.name} for $${cost}`, 'system')
-  }
-
-  if (state.utilities[squareId]) {
-    const util = state.utilities[squareId]
-    if (util.ownerId !== playerId || !util.isMortgaged) return state
-    const cost = Math.ceil(util.mortgageValue * 1.1)
-    if (player.cash < cost) return state
-
-    let s: GameState = {
-      ...state,
-      utilities: { ...state.utilities, [squareId]: { ...util, isMortgaged: false } },
-    }
-    s = updatePlayer(s, playerId, { cash: player.cash - cost })
-    return addLog(s, playerId, `${player.name} unmortgages ${util.name} for $${cost}`, 'system')
-  }
-
-  return state
+  let s = patchAsset(state, squareId, { isMortgaged: false })
+  s = updatePlayer(s, playerId, { cash: player.cash - cost })
+  return addLog(s, playerId, `${player.name} unmortgages ${asset.name} for $${cost}`, 'system')
 }
 
 export function executeTrade(state: GameState, trade: TradeOffer): GameState {
@@ -710,72 +747,28 @@ export function executeTrade(state: GameState, trade: TradeOffer): GameState {
   if (!from || !to) return state
 
   let s = state
+  for (const id of trade.giving.properties) s = setOwner(s, id, trade.toPlayerId)
+  for (const id of trade.receiving.properties) s = setOwner(s, id, trade.fromPlayerId)
 
-  // Transfer properties from → to
-  for (const propId of trade.giving.properties) {
-    s = {
-      ...s,
-      properties: s.properties[propId]
-        ? { ...s.properties, [propId]: { ...s.properties[propId], ownerId: trade.toPlayerId } }
-        : s.properties,
-      railroads: s.railroads[propId]
-        ? { ...s.railroads, [propId]: { ...s.railroads[propId], ownerId: trade.toPlayerId } }
-        : s.railroads,
-      utilities: s.utilities[propId]
-        ? { ...s.utilities, [propId]: { ...s.utilities[propId], ownerId: trade.toPlayerId } }
-        : s.utilities,
-    }
-    s = updatePlayer(s, trade.fromPlayerId, {
-      properties: s.players.find(p => p.id === trade.fromPlayerId)!.properties.filter(id => id !== propId),
-    })
-    s = updatePlayer(s, trade.toPlayerId, {
-      properties: [...s.players.find(p => p.id === trade.toPlayerId)!.properties, propId],
-    })
-  }
-
-  // Transfer properties to → from
-  for (const propId of trade.receiving.properties) {
-    s = {
-      ...s,
-      properties: s.properties[propId]
-        ? { ...s.properties, [propId]: { ...s.properties[propId], ownerId: trade.fromPlayerId } }
-        : s.properties,
-      railroads: s.railroads[propId]
-        ? { ...s.railroads, [propId]: { ...s.railroads[propId], ownerId: trade.fromPlayerId } }
-        : s.railroads,
-      utilities: s.utilities[propId]
-        ? { ...s.utilities, [propId]: { ...s.utilities[propId], ownerId: trade.fromPlayerId } }
-        : s.utilities,
-    }
-    s = updatePlayer(s, trade.toPlayerId, {
-      properties: s.players.find(p => p.id === trade.toPlayerId)!.properties.filter(id => id !== propId),
-    })
-    s = updatePlayer(s, trade.fromPlayerId, {
-      properties: [...s.players.find(p => p.id === trade.fromPlayerId)!.properties, propId],
-    })
-  }
-
-  // Transfer cash
   if (trade.giving.cash > 0) s = transferFunds(s, trade.fromPlayerId, trade.toPlayerId, trade.giving.cash)
   if (trade.receiving.cash > 0) s = transferFunds(s, trade.toPlayerId, trade.fromPlayerId, trade.receiving.cash)
 
-  // Transfer Get Out of Jail cards
-  if (trade.giving.getOutOfJailCards > 0) {
-    const f = s.players.find(p => p.id === trade.fromPlayerId)!
-    const t = s.players.find(p => p.id === trade.toPlayerId)!
-    s = updatePlayer(s, trade.fromPlayerId, { getOutOfJailCards: f.getOutOfJailCards - trade.giving.getOutOfJailCards })
-    s = updatePlayer(s, trade.toPlayerId, { getOutOfJailCards: t.getOutOfJailCards + trade.giving.getOutOfJailCards })
-  }
-  if (trade.receiving.getOutOfJailCards > 0) {
-    const f = s.players.find(p => p.id === trade.fromPlayerId)!
-    const t = s.players.find(p => p.id === trade.toPlayerId)!
-    s = updatePlayer(s, trade.toPlayerId, { getOutOfJailCards: t.getOutOfJailCards - trade.receiving.getOutOfJailCards })
-    s = updatePlayer(s, trade.fromPlayerId, { getOutOfJailCards: f.getOutOfJailCards + trade.receiving.getOutOfJailCards })
+  // Get Out of Jail Free cards: net movement between the two players
+  const cardsToTo = trade.giving.getOutOfJailCards - trade.receiving.getOutOfJailCards
+  if (cardsToTo !== 0) {
+    s = updatePlayer(s, trade.fromPlayerId, { getOutOfJailCards: from.getOutOfJailCards - cardsToTo })
+    s = updatePlayer(s, trade.toPlayerId, { getOutOfJailCards: to.getOutOfJailCards + cardsToTo })
   }
 
   return addLog(s, trade.fromPlayerId, `Trade completed between ${from.name} and ${to.name}`, 'trade')
 }
 
+// Mortgage interest the creditor owes the bank when inheriting a mortgaged asset (10%).
+const INHERIT_INTEREST = 0.1
+
+// Creditor inherits everything (mortgaged assets stay mortgaged; the creditor pays 10% interest
+// to the bank on each, capped at their cash). No creditor = the bank: buildings and
+// mortgages are cleared and the assets become unowned again.
 export function declareBankruptcy(
   state: GameState,
   playerId: string,
@@ -783,75 +776,46 @@ export function declareBankruptcy(
 ): GameState {
   const bankrupt = state.players.find(p => p.id === playerId)
   if (!bankrupt) return state
+  const creditor = creditorId ? state.players.find(p => p.id === creditorId) : undefined
 
   let s = state
 
-  // Transfer all cash
-  if (creditorId) {
-    s = transferFunds(s, playerId, creditorId, bankrupt.cash)
-  } else {
-    s = updatePlayer(s, playerId, { cash: 0 })
-  }
+  // Cash
+  s = creditor ? transferFunds(s, playerId, creditor.id, bankrupt.cash) : updatePlayer(s, playerId, { cash: 0 })
 
-  // Transfer all properties to creditor (or back to bank)
-  for (const propId of bankrupt.properties) {
-    if (s.properties[propId]) {
-      const prop = s.properties[propId]
-      // Remove houses/hotels first (returned to bank)
-      const cleanProp = { ...prop, houses: 0, hasHotel: false, isMortgaged: false }
-      s = {
-        ...s,
-        properties: {
-          ...s.properties,
-          [propId]: creditorId
-            ? { ...cleanProp, ownerId: creditorId }
-            : { ...cleanProp, ownerId: null },
-        },
+  // Assets (buildings always go back to the bank's supply)
+  for (const assetId of bankrupt.properties) {
+    s = patchProperty(s, assetId, { houses: 0, hasHotel: false })
+    if (creditor) {
+      s = setOwner(s, assetId, creditor.id)
+      const asset = getAsset(s, assetId)
+      if (asset?.isMortgaged) {
+        const c = s.players.find(p => p.id === creditor.id)!
+        const interest = Math.min(Math.ceil(asset.mortgageValue * INHERIT_INTEREST), c.cash)
+        s = updatePlayer(s, creditor.id, { cash: c.cash - interest })
       }
-      if (creditorId) {
-        const creditor = s.players.find(p => p.id === creditorId)!
-        s = updatePlayer(s, creditorId, { properties: [...creditor.properties, propId] })
-      }
-    } else if (s.railroads[propId]) {
-      s = {
-        ...s,
-        railroads: {
-          ...s.railroads,
-          [propId]: { ...s.railroads[propId], ownerId: creditorId ?? null, isMortgaged: false },
-        },
-      }
-      if (creditorId) {
-        const creditor = s.players.find(p => p.id === creditorId)!
-        s = updatePlayer(s, creditorId, { properties: [...creditor.properties, propId] })
-      }
-    } else if (s.utilities[propId]) {
-      s = {
-        ...s,
-        utilities: {
-          ...s.utilities,
-          [propId]: { ...s.utilities[propId], ownerId: creditorId ?? null, isMortgaged: false },
-        },
-      }
-      if (creditorId) {
-        const creditor = s.players.find(p => p.id === creditorId)!
-        s = updatePlayer(s, creditorId, { properties: [...creditor.properties, propId] })
-      }
+    } else {
+      s = setOwner(s, assetId, null)
+      s = patchAsset(s, assetId, { isMortgaged: false })
     }
   }
 
-  // Transfer Get Out of Jail cards
-  if (bankrupt.getOutOfJailCards > 0 && creditorId) {
-    const creditor = s.players.find(p => p.id === creditorId)!
-    s = updatePlayer(s, creditorId, {
-      getOutOfJailCards: creditor.getOutOfJailCards + bankrupt.getOutOfJailCards,
-    })
+  // Get Out of Jail Free cards go to the creditor, or back into their decks
+  if (bankrupt.getOutOfJailCards > 0) {
+    if (creditor) {
+      const c = s.players.find(p => p.id === creditor.id)!
+      s = updatePlayer(s, creditor.id, { getOutOfJailCards: c.getOutOfJailCards + bankrupt.getOutOfJailCards })
+    } else {
+      s = returnJailCards(s, bankrupt.getOutOfJailCards)
+    }
   }
 
-  s = updatePlayer(s, playerId, { isBankrupt: true, isActive: false, cash: 0, properties: [] })
+  s = updatePlayer(s, playerId, { isBankrupt: true, isActive: false, cash: 0, properties: [], getOutOfJailCards: 0 })
+  s = { ...s, debts: s.debts.filter(d => d.debtorId !== playerId) }
   if (s.activeTrade && (s.activeTrade.fromPlayerId === playerId || s.activeTrade.toPlayerId === playerId)) {
     s = { ...s, activeTrade: null }
   }
-  s = addLog(s, playerId, `${bankrupt.name} is bankrupt!${creditorId ? ` Assets transferred to ${state.players.find(p => p.id === creditorId)?.name}` : ' Assets returned to bank.'}`, 'bankrupt')
+  s = addLog(s, playerId, `${bankrupt.name} is bankrupt!${creditor ? ` Assets transferred to ${creditor.name}` : ' Assets returned to bank.'}`, 'bankrupt')
 
   const winner = checkWinCondition(s)
   if (winner) {
@@ -860,6 +824,27 @@ export function declareBankruptcy(
     s = addLog(s, winner, `${winnerPlayer?.name} wins the game!`, 'system')
   }
 
+  return s
+}
+
+// ─── Jail Cards & Decks ────────────────────────────────────────────────────────
+
+// A Get Out of Jail Free card is "held" while it is in neither its deck nor its discard pile.
+// Players only track a count, so a returned card goes back to whichever deck is missing one.
+function returnJailCards(state: GameState, count: number): GameState {
+  let s = state
+  for (let i = 0; i < count; i++) {
+    for (const [cards, deckKey, discardKey] of [
+      [CHANCE_CARDS, 'chanceCards', 'chanceDiscardPile'],
+      [COMMUNITY_CARDS, 'communityCards', 'communityDiscardPile'],
+    ] as const) {
+      const jailCard = cards.find(c => c.effect.type === 'get_out_of_jail_free')
+      if (!jailCard) continue
+      if ([...s[deckKey], ...s[discardKey]].some(c => c.id === jailCard.id)) continue
+      s = { ...s, [discardKey]: [...s[discardKey], jailCard] }
+      break
+    }
+  }
   return s
 }
 
@@ -875,19 +860,15 @@ export function drawCard(
 
   // Reshuffle when deck is exhausted
   if (cards.length === 0) {
-    cards = [...discard].sort(() => Math.random() - 0.5)
+    cards = shuffleDeck(discard)
     discard = []
   }
 
   const [card, ...remaining] = cards
   let s: GameState = { ...state, [deckKey]: remaining, [discardKey]: [...discard, card] }
-
-  // Apply card effect (Get Out of Jail Free is kept, not discarded until used)
-  if (card.effect.type !== 'get_out_of_jail_free') {
-    s = applyCardEffect(s, card)
-  } else {
-    s = applyCardEffect(s, card)
-    // Move the card out of discard (player holds it)
+  s = applyCardEffect(s, card)
+  if (card.effect.type === 'get_out_of_jail_free') {
+    // The player holds it; it re-enters the discard pile when used (see returnJailCards)
     s = { ...s, [discardKey]: discard }
   }
 
@@ -966,16 +947,8 @@ export function closeAuction(state: GameState): GameState {
   const asset = getAsset(s, auction.squareId)
 
   if (winner && asset) {
-    s = {
-      ...s,
-      properties: s.properties[asset.id] ? { ...s.properties, [asset.id]: { ...s.properties[asset.id], ownerId: winner.id } } : s.properties,
-      railroads: s.railroads[asset.id] ? { ...s.railroads, [asset.id]: { ...s.railroads[asset.id], ownerId: winner.id } } : s.railroads,
-      utilities: s.utilities[asset.id] ? { ...s.utilities, [asset.id]: { ...s.utilities[asset.id], ownerId: winner.id } } : s.utilities,
-    }
-    s = updatePlayer(s, winner.id, {
-      cash: winner.cash - auction.currentBid,
-      properties: [...winner.properties, asset.id],
-    })
+    s = setOwner(s, asset.id, winner.id)
+    s = updatePlayer(s, winner.id, { cash: winner.cash - auction.currentBid })
     s = addLog(s, winner.id, `${winner.name} wins ${asset.name} at auction for $${auction.currentBid}`, 'buy')
   } else {
     s = addLog(s, null, `${asset?.name ?? 'Property'} goes unsold`, 'system')
@@ -1017,19 +990,102 @@ export function payJailFine(state: GameState): GameState {
   const player = currentPlayer(state)
   if (!player.inJail || player.cash < 50) return state
 
-  let s = payTax(state, player.id, 50)
-  s = updateCurrentPlayer(s, { inJail: false, jailTurns: 0 })
-  return addLog(s, player.id, `${player.name} pays $50 to get out of jail`, 'jail')
+  const s = payBank(state, player.id, 50, `${player.name} pays $50 to get out of jail`, 'jail')
+  return updateCurrentPlayer(s, { inJail: false, jailTurns: 0 })
 }
 
 export function applyJailCard(state: GameState): GameState {
   const player = currentPlayer(state)
   if (!player.inJail || player.getOutOfJailCards < 1) return state
 
-  const s = updateCurrentPlayer(state, {
+  let s = updateCurrentPlayer(state, {
     inJail: false,
     jailTurns: 0,
     getOutOfJailCards: player.getOutOfJailCards - 1,
   })
+  s = returnJailCards(s, 1)
   return addLog(s, player.id, `${player.name} uses a Get Out of Jail Free card`, 'jail')
+}
+
+// ─── Net Worth, Time Limit & Invariants ────────────────────────────────────────
+
+// Cash + assets (mortgaged assets at mortgage value) + buildings at purchase cost.
+export function netWorth(state: GameState, playerId: string): number {
+  const player = state.players.find(p => p.id === playerId)
+  if (!player) return 0
+  return player.properties.reduce((total, id) => {
+    const asset = getAsset(state, id)
+    if (!asset) return total
+    const base = asset.isMortgaged ? asset.mortgageValue : asset.price
+    const prop = state.properties[id]
+    const buildings = prop
+      ? prop.houses * prop.houseCost + (prop.hasHotel ? 4 * prop.houseCost + prop.hotelCost : 0)
+      : 0
+    return total + base + buildings
+  }, player.cash)
+}
+
+// When `settings.maxTurnMinutes` has elapsed the richest player (by net worth) wins.
+// applyAction runs this after every action; the server can also call it from a timer.
+export function checkTimeLimit(state: GameState, now: number = Date.now()): GameState {
+  const limit = state.settings.maxTurnMinutes
+  if (state.phase !== 'playing' || !limit || now - state.startedAt < limit * 60_000) return state
+
+  const ranked = state.players
+    .filter(p => !p.isBankrupt)
+    .map(p => ({ player: p, worth: netWorth(state, p.id) }))
+    .sort((a, b) => b.worth - a.worth)
+  const best = ranked[0]
+  if (!best) return state
+
+  const s: GameState = {
+    ...state,
+    winner: best.player.id,
+    phase: 'game_over',
+    turnPhase: 'game_over',
+    activeAuction: null,
+    activeTrade: null,
+    debts: [],
+  }
+  return addLog(s, best.player.id, `Time's up! ${best.player.name} wins with a net worth of $${best.worth}`, 'system')
+}
+
+// Structural sanity checks for tests / debugging. Returns human-readable violations (empty = healthy).
+export function checkInvariants(state: GameState): string[] {
+  const errors: string[] = []
+
+  for (const p of state.players) {
+    if (p.cash < 0) errors.push(`${p.id} has negative cash (${p.cash})`)
+    if (p.isBankrupt && (p.properties.length > 0 || p.cash !== 0)) errors.push(`${p.id} is bankrupt but holds assets`)
+    if (new Set(p.properties).size !== p.properties.length) errors.push(`${p.id} lists a property twice`)
+    for (const id of p.properties) {
+      if (getAsset(state, id)?.ownerId !== p.id) errors.push(`${p.id} lists ${id} but it is owned by ${getAsset(state, id)?.ownerId}`)
+    }
+  }
+
+  const allAssets = [...Object.values(state.properties), ...Object.values(state.railroads), ...Object.values(state.utilities)]
+  for (const a of allAssets) {
+    if (a.ownerId && !state.players.find(p => p.id === a.ownerId)?.properties.includes(a.id)) {
+      errors.push(`${a.id} is owned by ${a.ownerId} who does not list it`)
+    }
+    if (!a.ownerId && a.isMortgaged) errors.push(`${a.id} is mortgaged but unowned`)
+  }
+
+  for (const prop of Object.values(state.properties)) {
+    if (prop.houses > 4 || (prop.hasHotel && prop.houses > 0)) errors.push(`${prop.id} has an impossible building state`)
+    if (prop.isMortgaged && (prop.houses > 0 || prop.hasHotel)) errors.push(`${prop.id} is mortgaged with buildings`)
+  }
+  if (housesInUse(state) > HOUSE_SUPPLY) errors.push(`${housesInUse(state)} houses in use (max ${HOUSE_SUPPLY})`)
+  if (hotelsInUse(state) > HOTEL_SUPPLY) errors.push(`${hotelsInUse(state)} hotels in use (max ${HOTEL_SUPPLY})`)
+
+  // Exactly two Get Out of Jail Free cards exist: held by players, or in a deck / discard pile
+  const inDecks = [...state.chanceCards, ...state.chanceDiscardPile, ...state.communityCards, ...state.communityDiscardPile]
+    .filter(c => c.effect.type === 'get_out_of_jail_free').length
+  const held = state.players.reduce((n, p) => n + p.getOutOfJailCards, 0)
+  if (inDecks + held !== 2) errors.push(`Get Out of Jail Free cards: ${held} held + ${inDecks} in decks ≠ 2`)
+
+  if (state.debts.length > 0 && state.phase === 'playing' && state.turnPhase !== 'debt') {
+    errors.push(`debts pending but turnPhase is ${state.turnPhase}`)
+  }
+  return errors
 }

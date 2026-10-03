@@ -29,7 +29,8 @@ export type BotDifficulty = 'easy' | 'medium' | 'hard'
 export type GamePhase = 'lobby' | 'playing' | 'game_over'
 
 // Where we are inside the current player's turn (only meaningful while GamePhase is 'playing').
-// 'debt' is reserved for the debt/liquidation phase (not implemented yet).
+// 'debt': the current player owes more than their cash and must mortgage / sell / trade
+// (or go bankrupt) until `GameState.debts` is cleared.
 export type TurnPhase = 'pre_roll' | 'awaiting_buy' | 'auction' | 'post_roll' | 'debt' | 'game_over'
 
 // ─── Player ──────────────────────────────────────────────────────────────────
@@ -145,6 +146,20 @@ export interface Auction {
   endTime: number
 }
 
+// ─── Debt ────────────────────────────────────────────────────────────────────
+
+// A payment the debtor could not cover from cash. Settled automatically (oldest first)
+// as soon as their cash allows. creditorId null = the bank (or the Free Parking pot).
+export interface Debt {
+  debtorId: string
+  amount: number
+  creditorId: string | null
+  // pay_to_players cards: `amount` is the total, split evenly among these players
+  splitAmong?: string[]
+  message: string // logged when the debt is finally paid
+  logType: LogEntry['type']
+}
+
 // ─── Game Log ─────────────────────────────────────────────────────────────────
 
 export interface LogEntry {
@@ -163,7 +178,7 @@ export interface GameSettings {
   freeParkingJackpot: boolean
   auctionEnabled: boolean
   speedMode: boolean
-  maxTurnMinutes: number | null
+  maxTurnMinutes: number | null // total game time limit in minutes (name kept for compatibility); null = unlimited
 }
 
 // ─── Game State ───────────────────────────────────────────────────────────────
@@ -191,6 +206,8 @@ export interface GameState {
   log: LogEntry[]
   settings: GameSettings
   turnPhase: TurnPhase
+  debts: Debt[]
+  startedAt: number // ms epoch; drives the `maxTurnMinutes` game time limit
 }
 
 // ─── Game Actions ─────────────────────────────────────────────────────────────
@@ -201,6 +218,8 @@ export type GameAction =
   | { type: 'DECLINE_PROPERTY' }
   | { type: 'BUILD_HOUSE'; squareId: string }
   | { type: 'BUILD_HOTEL'; squareId: string }
+  | { type: 'SELL_HOUSE'; squareId: string }
+  | { type: 'SELL_HOTEL'; squareId: string }
   | { type: 'MORTGAGE_PROPERTY'; squareId: string }
   | { type: 'UNMORTGAGE_PROPERTY'; squareId: string }
   | { type: 'PAY_JAIL_FINE' }

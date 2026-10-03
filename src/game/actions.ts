@@ -4,6 +4,7 @@ import {
   rollDice, buyProperty, buildHouse, buildHotel, mortgageProperty, unmortgageProperty,
   payJailFine, applyJailCard, placeBid, passAuction, startAuction, endTurn,
   declareBankruptcy, executeTrade, continueTurn, getAsset, getPendingPurchase, addLog,
+  sellHouse, sellHotel, settleDebts, checkTimeLimit,
 } from './engine'
 
 // The single validated entry point for every game action. The Partykit server, bots,
@@ -11,12 +12,15 @@ import {
 
 export interface ActionOptions {
   dice?: [number, number] // injectable for tests; server leaves this undefined
+  now?: number // injectable clock for the game time limit; defaults to Date.now()
 }
 
 const fail = (error: string): ActionResult => ({ ok: false, error })
 const ok = (state: GameState): ActionResult => ({ ok: true, state })
 
 const MANAGE_PHASES: GameState['turnPhase'][] = ['pre_roll', 'post_roll', 'awaiting_buy']
+// While in debt you may only raise cash (or give up): no building, unmortgaging, rolling or ending the turn
+const RAISE_CASH_PHASES: GameState['turnPhase'][] = [...MANAGE_PHASES, 'debt']
 
 type TradeSide = TradeOffer['giving']
 
@@ -64,6 +68,19 @@ export function applyAction(
   playerId: string,
   action: GameAction,
   opts: ActionOptions = {},
+): ActionResult {
+  const result = reduceAction(state, playerId, action, opts)
+  if (!result.ok) return result
+  // Post-processing common to every action: raising enough cash settles queued debts, and an
+  // expired game timer ends the game (richest player wins).
+  return ok(checkTimeLimit(settleDebts(result.state), opts.now))
+}
+
+function reduceAction(
+  state: GameState,
+  playerId: string,
+  action: GameAction,
+  opts: ActionOptions,
 ): ActionResult {
   if (state.phase !== 'playing') return fail('Game is not in progress')
   const actor = state.players.find(p => p.id === playerId)
@@ -123,8 +140,16 @@ export function applyAction(
       const err = requireTurn(MANAGE_PHASES)
       return err ? fail(err) : run(buildHotel(state, playerId, action.squareId), 'Cannot build a hotel there')
     }
+    case 'SELL_HOUSE': {
+      const err = requireTurn(RAISE_CASH_PHASES)
+      return err ? fail(err) : run(sellHouse(state, playerId, action.squareId), 'Cannot sell a house there (sell evenly across the group)')
+    }
+    case 'SELL_HOTEL': {
+      const err = requireTurn(RAISE_CASH_PHASES)
+      return err ? fail(err) : run(sellHotel(state, playerId, action.squareId), 'Cannot sell that hotel (the bank needs 4 houses to give back)')
+    }
     case 'MORTGAGE_PROPERTY': {
-      const err = requireTurn(MANAGE_PHASES)
+      const err = requireTurn(RAISE_CASH_PHASES)
       return err ? fail(err) : run(mortgageProperty(state, playerId, action.squareId), 'Cannot mortgage that')
     }
     case 'UNMORTGAGE_PROPERTY': {
@@ -147,8 +172,13 @@ export function applyAction(
     }
 
     case 'DECLARE_BANKRUPTCY': {
-      const err = requireTurn(MANAGE_PHASES)
-      return err ? fail(err) : ok(continueTurn(declareBankruptcy(state, playerId)))
+      const err = requireTurn(RAISE_CASH_PHASES)
+      if (err) return fail(err)
+      // Bankrupt because of a debt to a player → that player inherits. Debts to the bank or
+      // split between several players send the assets back to the bank.
+      const debt = state.debts[0]
+      const creditorId = debt && !debt.splitAmong ? debt.creditorId ?? undefined : undefined
+      return ok(continueTurn(declareBankruptcy(state, playerId, creditorId)))
     }
 
     case 'PROPOSE_TRADE': {
@@ -218,10 +248,15 @@ export function getLegalActions(state: GameState, playerId: string): GameAction[
       { type: 'RESPOND_TO_TRADE', tradeId: state.activeTrade.id, response: 'reject' },
     )
   }
-  for (const squareId of player.properties) {
+  // Build / sell / mortgage only apply to the current player in the phases that allow them;
+  // skipping the rest avoids ~170 pointless reducer calls per query.
+  const canManage = state.players[state.currentPlayerIndex]?.id === playerId && RAISE_CASH_PHASES.includes(state.turnPhase)
+  for (const squareId of canManage ? player.properties : []) {
     candidates.push(
       { type: 'BUILD_HOUSE', squareId },
       { type: 'BUILD_HOTEL', squareId },
+      { type: 'SELL_HOUSE', squareId },
+      { type: 'SELL_HOTEL', squareId },
       { type: 'MORTGAGE_PROPERTY', squareId },
       { type: 'UNMORTGAGE_PROPERTY', squareId },
     )

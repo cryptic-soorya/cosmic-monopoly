@@ -188,12 +188,16 @@ Bankrupt current player → turn auto-advances. `hasRolled`/`mustEndTurn` are re
 - Build/mortgage/unmortgage: current player, `pre_roll|post_roll|awaiting_buy`
 - Trades: proposer == sender, assets owned, no buildings on traded color groups, cash/cards sufficient, non-negative integers; only `toPlayerId` can respond; revalidated on accept; none during auction
 
-### Phase 1.6 (next) — remaining engine rule gaps
-Debt phase, sell houses/hotels, house supply limits, mortgage-keeping on bankruptcy transfer, GOOJF card recycling, settings wiring (`startingCash`, speed mode, time limit), single ownership source of truth.
-
-**Done when:** every probe from the audit is a passing regression test; `npm test` green; lint/type-check clean. ✅ (145 tests)
-
-**Phase 1.6 also adds:** a simulation test — random-legal-action bots play thousands of games asserting invariants (money conserved, `Player.properties` ⇔ `ownerId`, no negative cash, houses ≤ supply, games terminate).
+## Phase 1.6 — Remaining Engine Rule Gaps ✅ DONE (2026-10-04)
+- **Debt phase:** unaffordable rent / tax / card / jail fine queues a `Debt` (`GameState.debts`) and sets `turnPhase: 'debt'`. Allowed while in debt: mortgage, sell houses/hotels, trade, declare bankruptcy. `applyAction` auto-settles queued debts the moment cash covers them, then resumes the turn (`settleAfterRoll`). Bankruptcy in debt to a player → that player inherits; debt to the bank or a split card → assets return to the bank. Cash can no longer go negative anywhere.
+- **Selling:** `SELL_HOUSE` / `SELL_HOTEL` refund half cost; houses must be sold evenly; hotel → 4 houses needs 4 spare houses.
+- **Supply & build rules:** 32 houses / 12 hotels; no building while a sibling is mortgaged; hotels need the whole group at 4+; can't mortgage while the colour group has buildings; fixed even-build maths (a hotel counts as level 5, previously it looked like 0 houses and blocked siblings).
+- **Bankruptcy transfer:** creditor keeps mortgages and pays 10% interest to the bank (capped at their cash); bank bankruptcy clears mortgages and buildings.
+- **Get Out of Jail Free recycling:** used/forfeited cards return to the discard pile of whichever deck is missing one; `checkInvariants` asserts exactly 2 exist.
+- **Single ownership writer:** `setOwner()` updates `asset.ownerId` and `Player.properties` together; buy, trade, auction and bankruptcy all use it.
+- **Settings wired:** `startingCash` (explicit value, or $2000 in `speedMode`) seeds player cash; `maxTurnMinutes` ends the game via `checkTimeLimit` (richest `netWorth` wins; run after every action and callable from a server timer); `auctionEnabled` was already honoured.
+- **Tests:** `rules16.test.ts` (36 regression tests) + `simulation.test.ts` (seeded chaos + greedy-bot games, `checkInvariants` after every action). 249 tests total.
+- **Known simplifications:** `collect_from_players` cards take what a poor payer has instead of putting *them* into debt; bankrupt-to-bank properties are not auctioned; traded mortgaged properties don't charge the 10% interest; bankruptcy with several queued debts only honours the first creditor.
 
 ---
 

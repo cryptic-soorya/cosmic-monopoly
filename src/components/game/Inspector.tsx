@@ -82,13 +82,19 @@ export function Inspector({ state, squareIndex, legal, onAct }: InspectorProps) 
               </p>
             )}
 
-            {(canDo('BUILD_HOUSE') || canDo('BUILD_HOTEL') || canDo('MORTGAGE_PROPERTY') || canDo('UNMORTGAGE_PROPERTY')) && squareId && (
+            {(canDo('BUILD_HOUSE') || canDo('BUILD_HOTEL') || canDo('SELL_HOUSE') || canDo('SELL_HOTEL') || canDo('MORTGAGE_PROPERTY') || canDo('UNMORTGAGE_PROPERTY')) && squareId && (
               <div className="mt-4 flex flex-wrap gap-2">
                 {canDo('BUILD_HOUSE') && (
                   <CosmicButton variant="plasma" size="sm" onClick={() => onAct({ type: 'BUILD_HOUSE', squareId })}>+ House</CosmicButton>
                 )}
                 {canDo('BUILD_HOTEL') && (
                   <CosmicButton variant="plasma" size="sm" onClick={() => onAct({ type: 'BUILD_HOTEL', squareId })}>+ Hotel</CosmicButton>
+                )}
+                {canDo('SELL_HOUSE') && (
+                  <CosmicButton variant="ghost" size="sm" onClick={() => onAct({ type: 'SELL_HOUSE', squareId })}>− House</CosmicButton>
+                )}
+                {canDo('SELL_HOTEL') && (
+                  <CosmicButton variant="ghost" size="sm" onClick={() => onAct({ type: 'SELL_HOTEL', squareId })}>− Hotel</CosmicButton>
                 )}
                 {canDo('MORTGAGE_PROPERTY') && (
                   <CosmicButton variant="ghost" size="sm" onClick={() => onAct({ type: 'MORTGAGE_PROPERTY', squareId })}>Mortgage</CosmicButton>

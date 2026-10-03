@@ -379,7 +379,9 @@ describe('bankruptcy via applyAction', () => {
       players: [makePlayer('p1', { cash: 1 }), makePlayer('p2'), makePlayer('p3')],
     })
     state = buyProperty(state, 'p2', 'dust-nebula')
-    const s = must(state, 'p1', { type: 'ROLL_DICE' }, [1, 2])
+    state = must(state, 'p1', { type: 'ROLL_DICE' }, [1, 2])
+    expect(state.turnPhase).toBe('debt') // can't pay → debt, not instant bankruptcy
+    const s = must(state, 'p1', { type: 'DECLARE_BANKRUPTCY' })
     expect(s.players[0].isBankrupt).toBe(true)
     expect(s.currentPlayerIndex).toBe(1)
     expect(s.turnPhase).toBe('pre_roll')
@@ -388,6 +390,7 @@ describe('bankruptcy via applyAction', () => {
   test('last opponent bankrupt ends the game', () => {
     let state = buyProperty(makeState({ players: [makePlayer('p1', { cash: 1 }), makePlayer('p2')] }), 'p2', 'dust-nebula')
     state = must(state, 'p1', { type: 'ROLL_DICE' }, [1, 2])
+    state = must(state, 'p1', { type: 'DECLARE_BANKRUPTCY' })
     expect(state.phase).toBe('game_over')
     expect(state.turnPhase).toBe('game_over')
     expect(state.winner).toBe('p2')

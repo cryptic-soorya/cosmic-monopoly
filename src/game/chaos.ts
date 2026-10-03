@@ -19,6 +19,8 @@ const WEIGHTS: Record<GameAction['type'], number> = {
   PASS_AUCTION: 3,
   BUILD_HOUSE: 2,
   BUILD_HOTEL: 2,
+  SELL_HOUSE: 0.5,
+  SELL_HOTEL: 0.5,
   MORTGAGE_PROPERTY: 0.3,
   UNMORTGAGE_PROPERTY: 0.6,
   PAY_JAIL_FINE: 3,
