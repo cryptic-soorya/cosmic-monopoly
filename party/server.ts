@@ -1,35 +1,51 @@
 import type * as Party from 'partykit/server'
-import type {
-  ClientMessage,
-  ServerMessage,
-  GameState,
-  GameAction,
-  TokenType,
-} from '../src/game/types'
-import { createInitialState, createPlayer } from '../src/game/engine'
+import type { ClientMessage, ServerMessage, GameState, GameAction } from '../src/game/types'
 import { applyAction } from '../src/game/actions'
+import {
+  joinRoom,
+  leaveRoom,
+  removePlayer,
+  addBot,
+  configureLobby,
+  startGame,
+  setConnected,
+  type LobbyResult,
+} from '../src/game/lobby'
 
-const TOKENS: TokenType[] = ['ship', 'planet', 'rocket', 'satellite', 'comet']
+const MAX_CHAT_LENGTH = 500
 
+// Thin dispatcher: lobby rules live in src/game/lobby.ts, game rules in src/game/actions.ts.
+// Identity: the PartySocket connection id *is* the playerId. The client persists it in localStorage
+// and passes it as the socket `id`, so a refresh or reconnect resumes the same seat.
 export default class GameRoom implements Party.Server {
   gameState: GameState | null = null
-  // Maps connection id -> playerId, so we know who sent an action
-  connectionPlayers: Record<string, string> = {}
 
   constructor(readonly room: Party.Room) {}
 
   onConnect(conn: Party.Connection) {
-    if (this.gameState) {
+    // Reconnect: a known playerId reclaims its seat without needing to JOIN again
+    if (this.gameState?.players.some(p => p.id === conn.id)) {
+      this.gameState = setConnected(this.gameState, conn.id, true)
+      this.broadcastState()
+    } else if (this.gameState) {
       this.send(conn, { type: 'GAME_STATE', state: this.gameState })
     }
   }
 
   onClose(conn: Party.Connection) {
-    const playerId = this.connectionPlayers[conn.id]
-    if (!playerId) return
-    delete this.connectionPlayers[conn.id]
-    if (this.gameState) {
-      this.broadcast({ type: 'PLAYER_LEFT', playerId })
+    const state = this.gameState
+    if (!state || !state.players.some(p => p.id === conn.id)) return
+    // The same player may have another tab open under the same id
+    const stillConnected = [...this.room.getConnections()].some(c => c !== conn && c.id === conn.id)
+    if (stillConnected) return
+
+    if (state.phase === 'lobby') {
+      // Lobby seats carry no game state, so an abandoned one is freed (host passes to the next human)
+      this.applyLobby(leaveRoom(state, conn.id), conn)
+    } else {
+      // Mid-game a disconnect keeps the seat; bot takeover after a grace period comes later
+      this.gameState = setConnected(state, conn.id, false)
+      this.broadcastState()
     }
   }
 
@@ -44,55 +60,44 @@ export default class GameRoom implements Party.Server {
 
     switch (msg.type) {
       case 'JOIN':
-        return this.handleJoin(msg, sender)
+        return this.applyLobby(joinRoom(this.gameState, this.room.id, sender.id, String(msg.playerName), msg.token), sender)
+      case 'LEAVE':
+        if (!this.gameState) return
+        return this.applyLobby(leaveRoom(this.gameState, sender.id), sender)
+      case 'CONFIGURE':
+        return this.applyLobby(configureLobby(this.gameState, sender.id, msg.settings ?? {}), sender)
+      case 'ADD_BOT':
+        return this.applyLobby(addBot(this.gameState, sender.id, msg.difficulty), sender)
+      case 'REMOVE_PLAYER':
+        return this.applyLobby(removePlayer(this.gameState, sender.id, msg.playerId), sender)
       case 'START_GAME':
-        return this.handleStart(sender)
+        return this.applyLobby(startGame(this.gameState, sender.id), sender)
       case 'ACTION':
         return this.handleAction(msg.action, sender)
       case 'CHAT':
-        return this.handleChat(msg, sender)
+        return this.handleChat(msg.message, sender)
       case 'REQUEST_STATE':
         if (this.gameState) this.send(sender, { type: 'GAME_STATE', state: this.gameState })
         return
+      default:
+        this.send(sender, { type: 'ERROR', message: 'Unknown message type' })
     }
   }
 
-  private handleJoin(msg: Extract<ClientMessage, { type: 'JOIN' }>, sender: Party.Connection) {
-    if (!this.gameState) {
-      const player = createPlayer(sender.id, msg.playerName, msg.token)
-      this.gameState = createInitialState(this.room.id, [player])
-      this.gameState = { ...this.gameState, phase: 'lobby' }
-    } else {
-      if (this.gameState.players.some(p => p.id === sender.id)) {
-        // Already joined (e.g. reconnect) — no-op
-      } else {
-        const takenTokens = new Set(this.gameState.players.map(p => p.token))
-        const token = takenTokens.has(msg.token) ? TOKENS.find(t => !takenTokens.has(t)) ?? msg.token : msg.token
-        const player = createPlayer(sender.id, msg.playerName, token)
-        this.gameState = { ...this.gameState, players: [...this.gameState.players, player] }
-      }
+  private applyLobby(result: LobbyResult, sender: Party.Connection) {
+    if (!result.ok) {
+      this.send(sender, { type: 'ERROR', message: result.error })
+      return
     }
-
-    this.connectionPlayers[sender.id] = sender.id
-    const player = this.gameState.players.find(p => p.id === sender.id)!
-    this.broadcast({ type: 'PLAYER_JOINED', player })
-    this.broadcast({ type: 'GAME_STATE', state: this.gameState })
+    this.gameState = result.state
+    this.broadcastState()
+    if (result.state?.phase === 'playing') this.maybeRunBotTurn()
   }
 
-  private handleChat(msg: Extract<ClientMessage, { type: 'CHAT' }>, sender: Party.Connection) {
-    this.broadcast({ type: 'CHAT', playerId: sender.id, message: msg.message })
-  }
-
-  // Minimal host-only start; full lobby (bots, config, capacity) comes with the server rewrite.
-  private handleStart(sender: Party.Connection) {
-    const state = this.gameState
-    if (!state || state.phase !== 'lobby') return this.send(sender, { type: 'ERROR', message: 'Nothing to start' })
-    if (state.players[0].id !== sender.id) return this.send(sender, { type: 'ERROR', message: 'Only the host can start' })
-    if (state.players.length < 2) return this.send(sender, { type: 'ERROR', message: 'Need at least 2 players' })
-
-    this.gameState = { ...state, phase: 'playing', turnPhase: 'pre_roll', currentPlayerIndex: 0 }
-    this.broadcast({ type: 'GAME_STATE', state: this.gameState })
-    this.maybeRunBotTurn()
+  private handleChat(message: string, sender: Party.Connection) {
+    if (!this.gameState?.players.some(p => p.id === sender.id)) return
+    const text = String(message).trim().slice(0, MAX_CHAT_LENGTH)
+    if (text) this.broadcast({ type: 'CHAT', playerId: sender.id, message: text })
   }
 
   private handleAction(action: GameAction, sender: Party.Connection) {
@@ -100,15 +105,8 @@ export default class GameRoom implements Party.Server {
       this.send(sender, { type: 'ERROR', message: 'Game has not started' })
       return
     }
-
-    const playerId = this.connectionPlayers[sender.id]
-    if (!playerId) {
-      this.send(sender, { type: 'ERROR', message: 'Join the room before acting' })
-      return
-    }
-
     // All rule validation (turn order, phase, ownership, trades...) lives in the engine
-    const result = applyAction(this.gameState, playerId, action)
+    const result = applyAction(this.gameState, sender.id, action)
     if (!result.ok) {
       this.send(sender, { type: 'ERROR', message: result.error })
       return
@@ -116,15 +114,19 @@ export default class GameRoom implements Party.Server {
 
     this.gameState = result.state
     this.broadcast({ type: 'ACTION_RESULT', action, newState: this.gameState })
-
     this.maybeRunBotTurn()
   }
 
   private maybeRunBotTurn() {
-    if (!this.gameState || this.gameState.phase === 'game_over') return
+    if (!this.gameState || this.gameState.phase !== 'playing') return
     const current = this.gameState.players[this.gameState.currentPlayerIndex]
     if (!current.isBot) return
     // Bot turns are computed server-side via src/game/bot in Phase 3
+  }
+
+  // Full-state broadcast. With no game yet (everyone left) clients get nothing to render, which is fine.
+  private broadcastState() {
+    if (this.gameState) this.broadcast({ type: 'GAME_STATE', state: this.gameState })
   }
 
   private send(conn: Party.Connection, msg: ServerMessage) {

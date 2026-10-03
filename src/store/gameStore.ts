@@ -25,8 +25,6 @@ interface GameStore {
   setConnected: (connected: boolean) => void
   addChatMessage: (playerId: string, message: string) => void
   setError: (message: string | null) => void
-  playerJoined: (player: Player) => void
-  playerLeft: (playerId: string) => void
   reset: () => void
 
   // Hot-seat play: one browser controls every player, running the same reducer the server will
@@ -54,17 +52,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
   addChatMessage: (playerId, message) =>
     set(s => ({ chatLog: [...s.chatLog, { playerId, message }] })),
   setError: message => set({ error: message }),
-  playerJoined: player =>
-    set(s => {
-      if (!s.state) return s
-      if (s.state.players.some(p => p.id === player.id)) return s
-      return { state: { ...s.state, players: [...s.state.players, player] } }
-    }),
-  playerLeft: playerId =>
-    set(s => {
-      if (!s.state) return s
-      return { state: { ...s.state, players: s.state.players.filter(p => p.id !== playerId) } }
-    }),
   reset: () => set({ state: null, selfId: null, isConnected: false, chatLog: [], error: null }),
 
   startLocalGame: config => {

@@ -49,6 +49,8 @@ export interface Player {
   getOutOfJailCards: number
   isBankrupt: boolean
   isActive: boolean
+  // false while the player has no open connection. A disconnect is not a leave: the seat is kept.
+  connected: boolean
 }
 
 // ─── Board Squares ────────────────────────────────────────────────────────────
@@ -241,14 +243,17 @@ export type ActionResult =
 export type ServerMessage =
   | { type: 'GAME_STATE'; state: GameState }
   | { type: 'ACTION_RESULT'; action: GameAction; newState: GameState }
-  | { type: 'PLAYER_JOINED'; player: Player }
-  | { type: 'PLAYER_LEFT'; playerId: string }
   | { type: 'CHAT'; playerId: string; message: string }
   | { type: 'ERROR'; message: string }
 
+// The sender's playerId is the PartySocket connection id (persisted client-side), never a payload field.
 export type ClientMessage =
   | { type: 'JOIN'; playerName: string; token: TokenType }
-  | { type: 'START_GAME' }
+  | { type: 'LEAVE' } // lobby only; in a running game a closed socket is just a disconnect
+  | { type: 'CONFIGURE'; settings: Partial<GameSettings> } // host, lobby only
+  | { type: 'ADD_BOT'; difficulty: BotDifficulty } // host, lobby only
+  | { type: 'REMOVE_PLAYER'; playerId: string } // host, lobby only
+  | { type: 'START_GAME' } // host, lobby only
   | { type: 'ACTION'; action: GameAction }
   | { type: 'CHAT'; message: string }
   | { type: 'REQUEST_STATE' }

@@ -269,6 +269,10 @@ export function usePartykit(roomId: string) {
 - Persist state to `room.storage` after each action; alarm-based 24h cleanup and auction timeout
 - Server-level tests (mock `Party.Room`/connections)
 
+### Phase 2 progress (2026-10-04)
+- ✅ Items 1–3: persistent `playerId` (= PartySocket id, localStorage), `Player.connected`, server lobby (`src/game/lobby.ts`: host = first human, `CONFIGURE`/`ADD_BOT`/`REMOVE_PLAYER`/`LEAVE`/`START_GAME`, 2–5 players, locked after start), `party/server.ts` is a thin dispatcher. Lobby seats are freed on disconnect; in-game disconnect only flips `connected`. Tests: `lobby.test.ts`, `party/server.test.ts` (mock room).
+- ⏳ Remaining: `room.storage` persistence + 24h alarm, auction timeout alarm, bot takeover after grace period, `usePartykit` UI consumer (no page uses it yet).
+
 **Done when:** Two browser tabs can join same room, see each other's names, and sync basic state
 
 ---

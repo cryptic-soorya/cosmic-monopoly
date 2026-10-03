@@ -346,7 +346,7 @@ function applyCardEffect(state: GameState, card: Card): GameState {
 
 // ─── Initial State Factory ─────────────────────────────────────────────────────
 
-const DEFAULT_SETTINGS: GameSettings = {
+export const DEFAULT_SETTINGS: GameSettings = {
   maxPlayers: 5,
   startingCash: 1500,
   freeParkingJackpot: false,
@@ -355,7 +355,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   maxTurnMinutes: null,
 }
 
-const SPEED_STARTING_CASH = 2000
+export const SPEED_STARTING_CASH = 2000
 
 export function createInitialState(
   roomId: string,
@@ -415,6 +415,7 @@ export function createPlayer(
     getOutOfJailCards: 0,
     isBankrupt: false,
     isActive: true,
+    connected: true,
     ...overrides,
   }
 }

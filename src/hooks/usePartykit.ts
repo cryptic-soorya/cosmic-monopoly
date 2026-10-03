@@ -2,10 +2,30 @@
 
 import { useEffect, useRef, useCallback } from 'react'
 import PartySocket from 'partysocket'
-import type { ClientMessage, ServerMessage, GameAction, TokenType } from '@/game/types'
+import type { ClientMessage, ServerMessage, GameAction, GameSettings, TokenType, BotDifficulty } from '@/game/types'
 import { useGameStore } from '@/store/gameStore'
 
 const PARTYKIT_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? 'localhost:1999'
+const PLAYER_ID_KEY = 'cosmic-player-id'
+
+// The playerId is the PartySocket connection id. Persisting it is what lets a refresh or a dropped
+// connection resume the same seat. (localStorage can throw or be empty in private windows: fall back to a per-load id.)
+function getOrCreatePlayerId(): string {
+  try {
+    const saved = localStorage.getItem(PLAYER_ID_KEY)
+    if (saved) return saved
+    const id = crypto.randomUUID()
+    localStorage.setItem(PLAYER_ID_KEY, id)
+    return id
+  } catch {
+    return crypto.randomUUID()
+  }
+}
+
+interface JoinProfile {
+  playerName: string
+  token: TokenType
+}
 
 export function usePartykit(roomId: string) {
   const socketRef = useRef<PartySocket | null>(null)
@@ -14,18 +34,22 @@ export function usePartykit(roomId: string) {
   const setConnected = useGameStore(s => s.setConnected)
   const addChatMessage = useGameStore(s => s.addChatMessage)
   const setError = useGameStore(s => s.setError)
-  const playerJoined = useGameStore(s => s.playerJoined)
-  const playerLeft = useGameStore(s => s.playerLeft)
+  // Remembered so every (re)connect can re-send JOIN: a no-op if the server still holds the seat,
+  // and re-seats us if a lobby seat was freed while the socket was down.
+  const profileRef = useRef<JoinProfile | null>(null)
 
   useEffect(() => {
     if (!roomId) return
 
-    const socket = new PartySocket({ host: PARTYKIT_HOST, room: roomId })
+    const playerId = getOrCreatePlayerId()
+    setSelfId(playerId)
+    const socket = new PartySocket({ host: PARTYKIT_HOST, room: roomId, id: playerId })
     socketRef.current = socket
 
     socket.addEventListener('open', () => {
       setConnected(true)
-      setSelfId(socket.id)
+      const profile = profileRef.current
+      if (profile) socket.send(JSON.stringify({ type: 'JOIN', ...profile } satisfies ClientMessage))
     })
 
     socket.addEventListener('close', () => setConnected(false))
@@ -38,12 +62,6 @@ export function usePartykit(roomId: string) {
           break
         case 'ACTION_RESULT':
           setState(msg.newState)
-          break
-        case 'PLAYER_JOINED':
-          playerJoined(msg.player)
-          break
-        case 'PLAYER_LEFT':
-          playerLeft(msg.playerId)
           break
         case 'CHAT':
           addChatMessage(msg.playerId, msg.message)
@@ -58,14 +76,32 @@ export function usePartykit(roomId: string) {
       socket.close()
       socketRef.current = null
     }
-  }, [roomId, setState, setSelfId, setConnected, addChatMessage, setError, playerJoined, playerLeft])
+  }, [roomId, setState, setSelfId, setConnected, addChatMessage, setError])
 
   const send = useCallback((msg: ClientMessage) => {
     socketRef.current?.send(JSON.stringify(msg))
   }, [])
 
   const join = useCallback((playerName: string, token: TokenType) => {
+    profileRef.current = { playerName, token }
     send({ type: 'JOIN', playerName, token })
+  }, [send])
+
+  const leave = useCallback(() => {
+    profileRef.current = null
+    send({ type: 'LEAVE' })
+  }, [send])
+
+  const configure = useCallback((settings: Partial<GameSettings>) => {
+    send({ type: 'CONFIGURE', settings })
+  }, [send])
+
+  const addBot = useCallback((difficulty: BotDifficulty) => {
+    send({ type: 'ADD_BOT', difficulty })
+  }, [send])
+
+  const removePlayer = useCallback((playerId: string) => {
+    send({ type: 'REMOVE_PLAYER', playerId })
   }, [send])
 
   const startGame = useCallback(() => {
@@ -83,5 +119,5 @@ export function usePartykit(roomId: string) {
   const isConnected = useGameStore(s => s.isConnected)
   const players = useGameStore(s => s.state?.players ?? [])
 
-  return { isConnected, players, join, startGame, sendAction, sendChat }
+  return { isConnected, players, join, leave, configure, addBot, removePlayer, startGame, sendAction, sendChat }
 }
