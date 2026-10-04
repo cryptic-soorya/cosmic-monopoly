@@ -7,6 +7,7 @@ import type { GameAction, GameState } from '@/game/types'
 import { getLegalActions } from '@/game/actions'
 import { useGameStore } from '@/store/gameStore'
 import { CosmicButton } from '@/components/ui/CosmicButton'
+import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { Board2D } from './Board2D'
 import { CenterConsole } from './CenterConsole'
 import { PlayerRail } from './PlayerRail'
@@ -67,6 +68,18 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
 
   const inspected = selected ?? current.position
 
+  const board2D = (
+    <Board2D state={state} selectedSquare={inspected} onSelectSquare={setSelected}>
+      <CenterConsole
+        state={state}
+        legal={legal}
+        forcedDice={online ? undefined : forcedDice}
+        onForcedDice={online ? undefined : setForcedDice}
+        onAct={action => dispatch(actingId, action)}
+      />
+    </Board2D>
+  )
+
   return (
     <main className="mx-auto flex min-h-screen max-w-[1800px] flex-col gap-4 p-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -125,26 +138,21 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
 
         <section className="order-1 xl:order-2">
           {view === '3d' ? (
-            <Board3D state={state} selectedSquare={inspected} onSelectSquare={setSelected}>
-              <CenterConsole
-                variant="hud"
-                state={state}
-                legal={legal}
-                forcedDice={online ? undefined : forcedDice}
-                onForcedDice={online ? undefined : setForcedDice}
-                onAct={action => dispatch(actingId, action)}
-              />
-            </Board3D>
+            // If WebGL dies the game keeps going on the 2D board rather than unmounting the page
+            <ErrorBoundary fallback={board2D}>
+              <Board3D state={state} selectedSquare={inspected} onSelectSquare={setSelected}>
+                <CenterConsole
+                  variant="hud"
+                  state={state}
+                  legal={legal}
+                  forcedDice={online ? undefined : forcedDice}
+                  onForcedDice={online ? undefined : setForcedDice}
+                  onAct={action => dispatch(actingId, action)}
+                />
+              </Board3D>
+            </ErrorBoundary>
           ) : (
-            <Board2D state={state} selectedSquare={inspected} onSelectSquare={setSelected}>
-              <CenterConsole
-                state={state}
-                legal={legal}
-                forcedDice={online ? undefined : forcedDice}
-                onForcedDice={online ? undefined : setForcedDice}
-                onAct={action => dispatch(actingId, action)}
-              />
-            </Board2D>
+            board2D
           )}
         </section>
 
