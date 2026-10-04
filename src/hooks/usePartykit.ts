@@ -9,13 +9,15 @@ const PARTYKIT_HOST = process.env.NEXT_PUBLIC_PARTYKIT_HOST ?? 'localhost:1999'
 const PLAYER_ID_KEY = 'cosmic-player-id'
 
 // The playerId is the PartySocket connection id. Persisting it is what lets a refresh or a dropped
-// connection resume the same seat. (localStorage can throw or be empty in private windows: fall back to a per-load id.)
+// connection resume the same seat. It lives in sessionStorage so each browser tab is its own player (localStorage
+// is shared across tabs, which collapsed two tabs into one seat). sessionStorage can throw in private windows:
+// fall back to a per-load id.
 function getOrCreatePlayerId(): string {
   try {
-    const saved = localStorage.getItem(PLAYER_ID_KEY)
+    const saved = sessionStorage.getItem(PLAYER_ID_KEY)
     if (saved) return saved
     const id = crypto.randomUUID()
-    localStorage.setItem(PLAYER_ID_KEY, id)
+    sessionStorage.setItem(PLAYER_ID_KEY, id)
     return id
   } catch {
     return crypto.randomUUID()

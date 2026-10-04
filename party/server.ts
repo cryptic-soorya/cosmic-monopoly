@@ -30,8 +30,8 @@ const PERSISTED_LOG_ENTRIES = 100
 
 // Thin dispatcher: lobby rules live in src/game/lobby.ts, game rules in src/game/actions.ts,
 // bot policies in src/game/bot/. This file only wires messages, storage and timers.
-// Identity: the PartySocket connection id *is* the playerId. The client persists it in localStorage
-// and passes it as the socket `id`, so a refresh or reconnect resumes the same seat.
+// Identity: the PartySocket connection id *is* the playerId. The client persists it in sessionStorage
+// (per tab, so two tabs are two players) and passes it as the socket `id`, so a refresh or reconnect resumes the same seat.
 export default class GameRoom implements Party.Server {
   gameState: GameState | null = null
   // When each currently-disconnected human dropped (ms epoch); drives the grace periods
