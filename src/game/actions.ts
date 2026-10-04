@@ -15,6 +15,9 @@ export interface ActionOptions {
   now?: number // injectable clock for the game time limit; defaults to Date.now()
 }
 
+/** How long an offer stays open before the server withdraws it. */
+export const TRADE_OFFER_TTL_MS = 60_000
+
 const fail = (error: string): ActionResult => ({ ok: false, error })
 const ok = (state: GameState): ActionResult => ({ ok: true, state })
 
@@ -191,8 +194,12 @@ function reduceAction(
       const trade: TradeOffer = {
         id: `trade-${state.turnCount}-${state.log.length}`,
         fromPlayerId, toPlayerId, giving, receiving, status: 'pending',
+        ...(opts.now !== undefined && { expiresAt: opts.now + TRADE_OFFER_TTL_MS }),
       }
-      return ok({ ...state, activeTrade: trade })
+      const to = state.players.find(p => p.id === toPlayerId)
+      const side = (s: TradeSide) => [...s.properties.map(id => getAsset(state, id)?.name ?? id), ...(s.cash ? [`$${s.cash}`] : []), ...(s.getOutOfJailCards ? ['a jail card'] : [])].join(', ') || 'nothing'
+      const logged = addLog(state, playerId, `${actor.name} offers ${to?.name ?? 'a player'} a trade: ${side(giving)} for ${side(receiving)}`, 'trade')
+      return ok({ ...logged, activeTrade: trade, lastProposedTurn: { ...state.lastProposedTurn, [playerId]: state.turnCount } })
     }
 
     case 'RESPOND_TO_TRADE': {
@@ -264,4 +271,12 @@ export function getLegalActions(state: GameState, playerId: string): GameAction[
 
   // Fixed dice so enumeration never consumes randomness
   return candidates.filter(a => applyAction(state, playerId, a, { dice: [1, 2] }).ok)
+}
+
+/** Withdraws an offer nobody answered in time. Returns the same state when there is nothing to expire. */
+export function expireTrade(state: GameState, now: number): GameState {
+  const trade = state.activeTrade
+  if (!trade?.expiresAt || trade.expiresAt > now) return state
+  const to = state.players.find(p => p.id === trade.toPlayerId)
+  return addLog({ ...state, activeTrade: null }, trade.fromPlayerId, `The offer to ${to?.name ?? 'a player'} expired`, 'trade')
 }

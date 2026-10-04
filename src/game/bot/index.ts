@@ -4,7 +4,7 @@
 import type { BotDifficulty, GameAction, GameState, Player } from '../types'
 import type { BotPolicy, TradeDecision } from './common'
 import { BID_CASH_BUFFER } from './common'
-import { getLegalActions } from '../actions'
+import { getLegalActions, validateTrade } from '../actions'
 import { getAsset } from '../engine'
 import { easyPolicy } from './easy'
 import { mediumPolicy } from './medium'
@@ -85,8 +85,15 @@ export function chooseBotMove(
       return act(find('DECLINE_PROPERTY'))
     }
 
-    case 'post_roll':
-      return act(policy.manage(state, current, legal)) ?? act(find('END_TURN'))
+    case 'post_roll': {
+      // Our own offer is out: give the other side time to answer (the server withdraws it on expiry)
+      if (state.activeTrade?.fromPlayerId === current.id && state.activeTrade.expiresAt !== undefined) return null
+      const build = act(policy.manage(state, current, legal))
+      if (build) return build
+      const offer = state.activeTrade ? null : policy.proposeTrade(state, current)
+      if (offer && validateTrade(state, offer) === null) return act({ type: 'PROPOSE_TRADE', offer })
+      return act(find('END_TURN'))
+    }
 
     case 'debt':
       // Raise cash cheapest-first: buildings, then mortgages; give up only when nothing is left to sell

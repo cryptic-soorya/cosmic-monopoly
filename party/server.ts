@@ -1,6 +1,6 @@
 import type * as Party from 'partykit/server'
 import type { ClientMessage, ServerMessage, GameState, GameAction } from '../src/game/types'
-import { applyAction } from '../src/game/actions'
+import { applyAction, expireTrade } from '../src/game/actions'
 import { chooseBotMove } from '../src/game/bot'
 import { createTradeAdvisor, type TradeAdvisor } from '../src/game/bot/hard'
 import { addLog, closeAuction } from '../src/game/engine'
@@ -147,6 +147,7 @@ export default class GameRoom implements Party.Server {
 
     this.expireLobbySeats(now)
     this.expireAuction(now)
+    this.expireTradeOffer(now)
     this.runAutopilotStep(now)
     this.commit()
     await this.pending
@@ -217,6 +218,16 @@ export default class GameRoom implements Party.Server {
     if (!state || state.phase !== 'playing' || state.turnPhase !== 'auction' || !state.activeAuction) return
     if (state.activeAuction.endTime > now) return
     this.gameState = closeAuction(state)
+    this.broadcastState()
+  }
+
+  // Like the auction timer, an unanswered offer is only enforced here
+  private expireTradeOffer(now: number) {
+    const state = this.gameState
+    if (!state || state.phase !== 'playing' || !state.activeTrade) return
+    const next = expireTrade(state, now)
+    if (next === state) return
+    this.gameState = next
     this.broadcastState()
   }
 
@@ -300,6 +311,7 @@ export default class GameRoom implements Party.Server {
       }
     } else if (state.phase === 'playing') {
       if (state.turnPhase === 'auction' && state.activeAuction) wake = Math.min(wake, state.activeAuction.endTime)
+      if (state.activeTrade?.expiresAt) wake = Math.min(wake, state.activeTrade.expiresAt)
       for (const p of state.players) {
         const since = this.offline[p.id]
         if (!p.isBot && !p.isBankrupt && since !== undefined && since + TAKEOVER_GRACE_MS > now) {

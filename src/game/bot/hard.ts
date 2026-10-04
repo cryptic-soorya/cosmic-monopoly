@@ -7,6 +7,7 @@ import { COLOR_GROUPS } from '../board-data'
 import { netWorth } from '../engine'
 import { priceOf, tradeScore } from './common'
 import { mediumPolicy } from './medium'
+import { createTradeProposer } from './trading'
 
 const LIQUID_BUY_MIN_CASH = 100 // "buy always if liquid"
 const BID_PREMIUM = 1.1
@@ -15,6 +16,8 @@ export const hardPolicy: BotPolicy = {
   ...mediumPolicy,
   wantsToBuy: (state, player, squareId) => player.cash - priceOf(state, squareId) >= LIQUID_BUY_MIN_CASH,
   maxBid: (state, player, squareId) => Math.round(mediumPolicy.maxBid(state, player, squareId) * BID_PREMIUM),
+  // Dares to run leaner and asks more often than Medium
+  proposeTrade: createTradeProposer({ cashReserve: 100, cooldownTurns: 3 }),
 }
 
 // ─── Gemini trade advice ─────────────────────────────────────────────────────

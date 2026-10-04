@@ -21,7 +21,11 @@ export interface BotPolicy {
   manage(state: GameState, player: Player, legal: GameAction[]): GameAction | null
   /** The bot is the target of a trade offer. */
   evaluateTrade(state: GameState, player: Player, trade: TradeOffer): TradeDecision
+  /** An offer the bot wants to make this turn, or null. Offers are always validated by the caller. */
+  proposeTrade(state: GameState, player: Player): TradeProposal | null
 }
+
+export type TradeProposal = Omit<TradeOffer, 'id' | 'status'>
 
 /** Cash every heuristic bot keeps in reserve when bidding. */
 export const BID_CASH_BUFFER = 150

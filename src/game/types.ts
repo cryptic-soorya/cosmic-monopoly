@@ -136,6 +136,7 @@ export interface TradeOffer {
     getOutOfJailCards: number
   }
   status: 'pending' | 'accepted' | 'rejected' | 'countered'
+  expiresAt?: number // ms epoch; the server withdraws an unanswered offer then. Unset = never expires
 }
 
 // ─── Auction ─────────────────────────────────────────────────────────────────
@@ -207,6 +208,7 @@ export interface GameState {
   activeTrade: TradeOffer | null
   winner: string | null
   turnCount: number
+  lastProposedTurn?: Record<string, number> // playerId -> turnCount of their latest trade offer (bots use it as a cooldown)
   log: LogEntry[]
   settings: GameSettings
   turnPhase: TurnPhase

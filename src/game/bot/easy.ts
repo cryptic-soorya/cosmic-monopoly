@@ -9,4 +9,5 @@ export const easyPolicy: BotPolicy = {
   leavesJail: () => true,
   manage: () => null,
   evaluateTrade: () => 'reject',
+  proposeTrade: () => null,
 }

@@ -4,6 +4,7 @@ import type { GameAction, GameState, Player } from '../types'
 import type { BotPolicy } from './common'
 import { blocksOpponent, completesSet, groupIds, isPriorityGroup, priceOf, tradeScore, unownedCount } from './common'
 import { getAsset } from '../engine'
+import { createTradeProposer } from './trading'
 
 const BUY_CUSHION_RATIO = 1.5 // cash after buying must exceed 150% of the dearest unowned square in the set
 const PRIORITY_CUSHION_RATIO = 0.75 // ...but orange and red see the most traffic, so ask for less
@@ -41,6 +42,8 @@ export const mediumPolicy: BotPolicy = {
   },
 
   evaluateTrade: (state, player, trade) => (tradeScore(state, player, trade) > 0 ? 'accept' : 'reject'),
+
+  proposeTrade: createTradeProposer({ cashReserve: 200, cooldownTurns: 6 }),
 }
 
 function pickBuild(state: GameState, player: Player, legal: GameAction[]): GameAction | null {

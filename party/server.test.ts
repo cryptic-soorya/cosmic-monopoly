@@ -381,6 +381,28 @@ describe('GameRoom autopilot', () => {
   })
 })
 
+describe('GameRoom trade offer expiry', () => {
+  it('withdraws an unanswered offer from the alarm after 60 seconds', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    const b = t.connect('bob'); t.send(b, { type: 'JOIN', playerName: 'Bob', token: 'planet' })
+    t.send(a, { type: 'START_GAME' })
+    const empty = { properties: [], cash: 0, getOutOfJailCards: 0 }
+    t.send(a, { type: 'ACTION', action: { type: 'PROPOSE_TRADE', offer: { fromPlayerId: 'alice', toPlayerId: 'bob', giving: { ...empty, cash: 10 }, receiving: empty } } })
+    await t.flush()
+    expect(state(t).activeTrade?.expiresAt).toBeGreaterThan(Date.now())
+
+    t.advance(30_000)
+    await t.alarm()
+    expect(state(t).activeTrade).not.toBeNull() // still open
+
+    t.advance(31_000)
+    await t.alarm()
+    expect(state(t).activeTrade).toBeNull()
+    expect(b.last('GAME_STATE')!.state.log.some(l => /expired/.test(l.message))).toBe(true)
+  })
+})
+
 describe('GameRoom hard bot trades', () => {
   function withHardBot(env: Record<string, string>) {
     const t = setup()

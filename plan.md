@@ -343,7 +343,8 @@ Reply ACCEPT or REJECT. One sentence reason.`
 - ✅ `/api/ai-move`: `x-partykit-secret` auth, server-only key, 4s timeout, returns `{ decision, reasoning }`. Model `gemini-3.5-flash-lite` (override `GEMINI_MODEL`); keys from `GEMINI_API_KEYS` (comma-separated) + `GEMINI_API_KEY`, round-robin with failover on any non-OK reply; called with plain `fetch`, so no SDK dependency.
 - ✅ Server: Hard bot answers a trade only after the advisor resolves (`pending` parks the step; completion re-arms the alarm). Needs `APP_URL` + `PARTYKIT_SECRET` in the Partykit env, otherwise Hard plays by heuristic.
 - ✅ A human seat on takeover plays Medium but rejects all trades.
-- ⏳ Not done: Gemini for late-game *buy* decisions; bots *proposing* trades. Not run against live Gemini (no key in this env).
+- ✅ Bots propose trades (Medium/Hard, `bot/trading.ts`): finish a colour set they are one square short of, priced so a heuristic owner would accept; cooldown per bot (`GameState.lastProposedTurn`); offers expire after 60s (`TradeOffer.expiresAt`, enforced by the Partykit alarm) and the bot waits for the answer meanwhile.
+- ⏳ Not done: Gemini for late-game *buy* decisions; Gemini-written taunts on proposals. Not run against live Gemini (no key in this env).
 - ⚠️ Jail rule follows the spec literally (Medium/Hard stay while 5+ squares are unowned). That is the opposite of conventional strategy; flip `leavesJail` in `medium.ts` if it plays badly.
 
 **Done when:** All 3 bot difficulties play a complete game without errors. Hard bot makes sensible trade decisions.

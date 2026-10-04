@@ -1,7 +1,7 @@
 import type { BotDifficulty, GameAction, GameState, TradeOffer } from '../types'
 import { COLOR_GROUPS } from '../board-data'
 import { buyProperty, checkInvariants, createInitialState, createPlayer, getPendingPurchase, startAuction } from '../engine'
-import { applyAction } from '../actions'
+import { applyAction, expireTrade } from '../actions'
 import { chooseBotMove, type BotMove } from './index'
 
 const all = () => true
@@ -175,6 +175,63 @@ describe('trades', () => {
   })
 })
 
+describe('bots proposing trades', () => {
+  const [o1, o2, o3] = COLOR_GROUPS.orange
+  // a holds two oranges and is mid-turn; b holds the last one
+  const setup = (d: BotDifficulty, turnCount = 10): GameState => ({
+    ...phase(own(own(game(seat('a', d), seat('b', 'medium')), 'a', [o1, o2]), 'b', [o3]), 'post_roll'),
+    turnCount,
+  })
+
+  it('medium and hard offer a fair price for the missing square; easy never asks', () => {
+    for (const d of ['medium', 'hard'] as const) {
+      const m = move(chooseBotMove(setup(d), id => id === 'a'))
+      expect(m).toMatchObject({ type: 'PROPOSE_TRADE', offer: { fromPlayerId: 'a', toPlayerId: 'b', receiving: { properties: [o3] } } })
+      if (m?.type !== 'PROPOSE_TRADE') throw new Error('unreachable')
+      // ...at a price a Medium owner would take, but well short of the bot's whole purse
+      const after = applyAction(setup(d), 'a', m)
+      expect(after.ok).toBe(true)
+      if (!after.ok) continue
+      expect(mediumRespond(after.state)).toBe('accept')
+      expect(m.offer.giving.cash).toBeLessThan(setup(d).players[0].cash - 99)
+    }
+    expect(move(chooseBotMove(setup('easy'), id => id === 'a'))).toEqual({ type: 'END_TURN' })
+  })
+
+  it('waits out a cooldown after an offer, and does not ask in the opening turns', () => {
+    const recent = { ...setup('medium'), lastProposedTurn: { a: 8 } }
+    expect(move(chooseBotMove(recent, id => id === 'a'))).toEqual({ type: 'END_TURN' })
+    const later = { ...setup('medium'), lastProposedTurn: { a: 3 } }
+    expect(move(chooseBotMove(later, id => id === 'a'))?.type).toBe('PROPOSE_TRADE')
+    expect(move(chooseBotMove(setup('medium', 1), id => id === 'a'))).toEqual({ type: 'END_TURN' })
+  })
+
+  it('does not offer what it cannot afford', () => {
+    const poor = withCash(setup('medium'), 'a', 250)
+    expect(move(chooseBotMove(poor, id => id === 'a'))).toEqual({ type: 'END_TURN' })
+  })
+
+  it('stamps the offer so the server can expire it, and the bot waits for the answer', () => {
+    const m = chooseBotMove(setup('medium'), id => id === 'a')!
+    const r = applyAction(setup('medium'), 'a', m.action, { now: 1000 })
+    if (!r.ok) throw new Error(r.error)
+    expect(r.state.activeTrade?.expiresAt).toBe(61_000)
+    expect(r.state.lastProposedTurn).toEqual({ a: 10 })
+    // b is a human here, so nobody answers: a holds the turn open rather than ending it
+    expect(chooseBotMove(r.state, id => id === 'a')).toBeNull()
+    expect(expireTrade(r.state, 60_999)).toBe(r.state)
+    const expired = expireTrade(r.state, 61_000)
+    expect(expired.activeTrade).toBeNull()
+    expect(expired.log[expired.log.length - 1].message).toMatch(/expired/)
+    expect(move(chooseBotMove(expired, id => id === 'a'))).toEqual({ type: 'END_TURN' })
+  })
+
+  function mediumRespond(s: GameState): string | undefined {
+    const m = chooseBotMove(s, id => id === 'b')
+    return m?.action.type === 'RESPOND_TO_TRADE' ? m.action.response : undefined
+  }
+})
+
 describe('full games', () => {
   function play(seats: ReturnType<typeof seat>[], maxSteps = 6000): GameState {
     let s = game(...seats)
@@ -191,6 +248,25 @@ describe('full games', () => {
   it.each<BotDifficulty>(['easy', 'medium', 'hard'])('three %s bots play without an illegal move or a broken invariant', difficulty => {
     const s = play([seat('a', difficulty), seat('b', difficulty), seat('c', difficulty)])
     expect(checkInvariants(s)).toEqual([])
+  })
+
+  it('bots do propose trades over a game, and the invariants survive them being accepted', () => {
+    let proposed = 0
+    let accepted = 0
+    for (let g = 0; g < 8; g++) {
+      let s = game(seat('a', 'medium'), seat('b', 'hard'), seat('c', 'medium'))
+      for (let i = 0; i < 6000 && s.phase === 'playing'; i++) {
+        const m = chooseBotMove(s, all)!
+        if (m.action.type === 'PROPOSE_TRADE') proposed++
+        const r = applyAction(s, m.playerId, m.action)
+        if (!r.ok) throw new Error(r.error)
+        if (m.action.type === 'RESPOND_TO_TRADE' && m.action.response === 'accept') accepted++
+        s = r.state
+      }
+      expect(checkInvariants(s)).toEqual([])
+    }
+    expect(proposed).toBeGreaterThan(0)
+    expect(accepted).toBeGreaterThan(0)
   })
 
   it('a mixed table of all three difficulties plays on cleanly', () => {
