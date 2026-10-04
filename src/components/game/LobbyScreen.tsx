@@ -62,6 +62,7 @@ export function LobbyScreen({ state, selfId, isConnected, onConfigure, onAddBot,
               {p.id === selfId && <span className="ml-2 font-mono text-[10px] text-slate-500">(you)</span>}
             </span>
             <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500">{p.token}</span>
+            {!p.connected && <span className="font-mono text-[10px] uppercase tracking-wider text-cosmic-danger">Offline</span>}
             {p.id === hostId && <span className="font-mono text-[10px] uppercase tracking-wider text-cosmic-star">Host</span>}
             {p.isBot && <span className="font-mono text-[10px] uppercase tracking-wider text-cosmic-nova">Bot · {p.botDifficulty}</span>}
             {isHost && p.id !== selfId && (

@@ -1,5 +1,6 @@
 import type * as Party from 'partykit/server'
-import GameRoom from './server'
+import GameRoom, { BOT_STEP_MS, LOBBY_GRACE_MS, ROOM_TTL_MS, TAKEOVER_GRACE_MS } from './server'
+import { startAuction } from '../src/game/engine'
 import type { ClientMessage, GameState, ServerMessage } from '../src/game/types'
 
 class MockConnection {
@@ -11,16 +12,33 @@ class MockConnection {
   }
 }
 
+class MockStorage {
+  data = new Map<string, unknown>()
+  alarm: number | null = null
+  async get(key: string) { return this.data.get(key) }
+  async put(entries: Record<string, unknown>) { Object.entries(entries).forEach(([k, v]) => this.data.set(k, structuredClone(v))) }
+  async deleteAll() { this.data.clear() }
+  async setAlarm(at: number) { this.alarm = at }
+  async getAlarm() { return this.alarm }
+  async deleteAlarm() { this.alarm = null }
+}
+
 class MockRoom {
   id = 'room-1'
+  storage = new MockStorage()
   conns = new Set<MockConnection>()
   broadcast(data: string) { this.conns.forEach(c => c.send(data)) }
   getConnections() { return this.conns.values() }
 }
 
-function setup() {
-  const room = new MockRoom()
+function setup(existing?: MockRoom) {
+  const room = existing ?? new MockRoom()
   const server = new GameRoom(room as unknown as Party.Room)
+  let now = Date.now()
+  server.clock = () => now
+  const advance = (ms: number) => { now += ms }
+  // Fires the room's alarm the way Partykit would, then waits for the writes it queued
+  const alarm = async () => { await server.onAlarm(); await server.flush() }
   const connect = (id: string) => {
     const conn = new MockConnection(id, room)
     room.conns.add(conn)
@@ -33,7 +51,7 @@ function setup() {
   }
   const send = (conn: MockConnection, msg: ClientMessage) =>
     server.onMessage(JSON.stringify(msg), conn as unknown as Party.Connection)
-  return { server, connect, disconnect, send }
+  return { server, room, connect, disconnect, send, advance, alarm, flush: () => server.flush() }
 }
 
 const state = (s: ReturnType<typeof setup>): GameState => s.server.gameState!
@@ -96,21 +114,43 @@ describe('GameRoom lobby', () => {
     expect(a.last('ERROR')!.message).toMatch(/unknown/i)
   })
 
-  it('frees a lobby seat on disconnect and hands host to the next human', () => {
+  it('keeps a lobby seat through a short disconnect and frees it (host passes on) after the grace period', async () => {
     const t = setup()
     const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
     const b = t.connect('bob'); t.send(b, { type: 'JOIN', playerName: 'Bob', token: 'ship' })
     t.disconnect(a)
+    expect(state(t).players.map(p => [p.id, p.connected])).toEqual([['alice', false], ['bob', true]])
+
+    t.advance(LOBBY_GRACE_MS + 1)
+    await t.alarm()
     expect(state(t).players.map(p => p.id)).toEqual(['bob'])
     t.send(b, { type: 'ADD_BOT', difficulty: 'easy' }) // bob is host now
     expect(b.last('ERROR')).toBeUndefined()
   })
 
-  it('resets the room when the last human leaves', () => {
+  it('lets a refreshing host reclaim the lobby (and host) within the grace period', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    const b = t.connect('bob'); t.send(b, { type: 'JOIN', playerName: 'Bob', token: 'ship' })
+    t.disconnect(a)
+    t.advance(LOBBY_GRACE_MS / 2)
+    const a2 = t.connect('alice')
+    t.advance(LOBBY_GRACE_MS)
+    await t.alarm()
+    expect(state(t).players.map(p => [p.id, p.connected])).toEqual([['alice', true], ['bob', true]])
+    t.send(a2, { type: 'START_GAME' })
+    expect(a2.last('ERROR')).toBeUndefined()
+  })
+
+  it('resets the room once the last human has been gone past the grace period', async () => {
     const t = setup()
     const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
     t.disconnect(a)
+    t.advance(LOBBY_GRACE_MS + 1)
+    await t.alarm()
     expect(t.server.gameState).toBeNull()
+    expect(t.room.storage.data.size).toBe(0)
+    expect(t.room.storage.alarm).toBeNull()
   })
 
   it('keeps the seat when one of two tabs with the same id closes', () => {
@@ -166,5 +206,176 @@ describe('GameRoom in a running game', () => {
     expect(t.a.last('CHAT')).toBeUndefined()
     t.send(t.a, { type: 'CHAT', message: '  hello  ' })
     expect(t.b.last('CHAT')).toEqual({ type: 'CHAT', playerId: 'alice', message: 'hello' })
+  })
+})
+
+describe('GameRoom game start', () => {
+  it('ignores a repeated START_GAME from a seated player instead of erroring', () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'easy' })
+    t.send(a, { type: 'START_GAME' })
+    t.send(a, { type: 'START_GAME' })
+    expect(a.last('ERROR')).toBeUndefined()
+  })
+
+  it('logs the start and tells everyone who rolls first', () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'easy' })
+    t.send(a, { type: 'START_GAME' })
+    expect(state(t).log.at(-1)?.message).toMatch(/Alice rolls first/)
+  })
+})
+
+describe('GameRoom persistence', () => {
+  it('persists after every change and restores on restart, with humans offline until they reconnect', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'easy' })
+    t.send(a, { type: 'START_GAME' })
+    t.send(a, { type: 'ACTION', action: { type: 'ROLL_DICE' } })
+    await t.flush()
+
+    // New process, same storage, no live sockets
+    t.room.conns.clear()
+    const t2 = setup(t.room)
+    await t2.server.onStart()
+    expect(t2.server.gameState?.phase).toBe('playing')
+    expect(t2.server.gameState?.turnPhase).toBe(state(t).turnPhase)
+    expect(t2.server.gameState?.players.map(p => p.connected)).toEqual([false, true])
+
+    t2.connect('alice')
+    expect(t2.server.gameState?.players[0].connected).toBe(true)
+    expect(t2.server.offline).toEqual({})
+  })
+
+  it('caps the persisted log so the value stays under the storage limit', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'easy' })
+    t.send(a, { type: 'START_GAME' })
+    const s = state(t)
+    t.server.gameState = { ...s, log: Array.from({ length: 500 }, (_, i) => ({ ...s.log[0], id: `l${i}` })) }
+    t.send(a, { type: 'REQUEST_STATE' })
+    t.send(a, { type: 'CHAT', message: 'x' })
+    t.disconnect(a) // any commit
+    await t.flush()
+    expect((t.room.storage.data.get('state') as GameState).log.length).toBe(100)
+    expect(state(t).log.length).toBe(500) // memory keeps everything
+  })
+
+  it('deletes a room nobody is connected to after 24h, but never one with a live player', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'easy' })
+    t.send(a, { type: 'START_GAME' })
+    await t.flush()
+
+    t.advance(ROOM_TTL_MS + 1)
+    await t.alarm()
+    expect(t.server.gameState).not.toBeNull() // alice is still connected
+
+    t.disconnect(a)
+    await t.flush()
+    t.advance(ROOM_TTL_MS + 1)
+    await t.alarm()
+    expect(t.server.gameState).toBeNull()
+    expect(t.room.storage.data.size).toBe(0)
+  })
+})
+
+describe('GameRoom auction timeout', () => {
+  it('closes an expired auction from the alarm', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    const b = t.connect('bob'); t.send(b, { type: 'JOIN', playerName: 'Bob', token: 'planet' })
+    t.send(a, { type: 'START_GAME' })
+    t.server.gameState = startAuction({ ...state(t), turnPhase: 'post_roll' }, 'void-outpost')
+    t.send(b, { type: 'REQUEST_STATE' })
+    t.send(a, { type: 'ACTION', action: { type: 'PLACE_BID', amount: 10 } })
+    await t.flush()
+    const endTime = state(t).activeAuction!.endTime
+
+    t.advance(0)
+    await t.alarm()
+    expect(state(t).turnPhase).toBe('auction') // not expired yet
+
+    t.advance(Math.max(0, endTime - Date.now()) + 60_000)
+    await t.alarm()
+    expect(state(t).activeAuction).toBeNull()
+    expect(state(t).properties['void-outpost'].ownerId).toBe('alice')
+    expect(state(t).players[0].cash).toBe(1490)
+    expect(a.last('GAME_STATE')!.state.activeAuction).toBeNull()
+  })
+})
+
+describe('GameRoom autopilot', () => {
+  function withBot() {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'easy' })
+    t.send(a, { type: 'START_GAME' })
+    return { ...t, a }
+  }
+
+  it('plays a bot seat step by step on alarms until the turn returns to the human', async () => {
+    const t = withBot()
+    t.server.gameState = { ...state(t), currentPlayerIndex: 1 }
+    t.send(t.a, { type: 'REQUEST_STATE' })
+    t.send(t.a, { type: 'CHAT', message: 'hi' })
+    t.disconnect(t.connect('ghost')) // any commit re-arms the alarm
+    await t.flush()
+    expect(t.room.storage.alarm).not.toBeNull()
+
+    let steps = 0
+    while (state(t).currentPlayerIndex === 1 && steps++ < 100) {
+      t.advance(BOT_STEP_MS)
+      await t.alarm()
+    }
+    expect(state(t).currentPlayerIndex).toBe(0)
+    expect(steps).toBeGreaterThan(1) // one broadcast per step, not one mega-update
+    expect(state(t).players[1].isBot).toBe(true)
+  })
+
+  it('lets a bot take over a dropped human only after the grace period, and the human can reclaim', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    const b = t.connect('bob'); t.send(b, { type: 'JOIN', playerName: 'Bob', token: 'planet' })
+    t.send(a, { type: 'START_GAME' })
+    t.server.gameState = { ...state(t), currentPlayerIndex: 1 }
+    t.disconnect(b)
+    await t.flush()
+
+    // Within the grace period nothing moves, but the alarm is armed for when it ends
+    t.advance(TAKEOVER_GRACE_MS - 1000)
+    await t.alarm()
+    expect(state(t).turnPhase).toBe('pre_roll')
+    expect(t.room.storage.alarm).toBeLessThanOrEqual(Date.now() + TAKEOVER_GRACE_MS + 60_000)
+
+    t.advance(1001)
+    await t.alarm()
+    expect(state(t).log.some(l => /autopilot/.test(l.message))).toBe(true)
+    expect(state(t).turnPhase).not.toBe('pre_roll')
+
+    // Bob comes back mid-takeover: his seat is his again
+    const b2 = t.connect('bob')
+    const before = state(t).log.length
+    t.advance(BOT_STEP_MS)
+    await t.alarm()
+    if (state(t).currentPlayerIndex === 1) expect(state(t).log.length).toBe(before)
+    expect(b2.last('GAME_STATE')!.state.players[1].connected).toBe(true)
+  })
+
+  it('pauses bots while nobody is connected', async () => {
+    const t = withBot()
+    t.server.gameState = { ...state(t), currentPlayerIndex: 1 }
+    t.disconnect(t.a)
+    await t.flush()
+    const before = JSON.stringify(state(t).log)
+    t.advance(BOT_STEP_MS * 5)
+    await t.alarm()
+    expect(JSON.stringify(state(t).log)).toBe(before)
+    expect(state(t).currentPlayerIndex).toBe(1)
   })
 })

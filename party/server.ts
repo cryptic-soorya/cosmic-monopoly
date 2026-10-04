@@ -1,6 +1,8 @@
 import type * as Party from 'partykit/server'
 import type { ClientMessage, ServerMessage, GameState, GameAction } from '../src/game/types'
 import { applyAction } from '../src/game/actions'
+import { chooseAutopilotMove } from '../src/game/autopilot'
+import { addLog, closeAuction } from '../src/game/engine'
 import {
   joinRoom,
   leaveRoom,
@@ -14,19 +16,62 @@ import {
 
 const MAX_CHAT_LENGTH = 500
 
-// Thin dispatcher: lobby rules live in src/game/lobby.ts, game rules in src/game/actions.ts.
+// Pacing and timeouts. Bots move one step per BOT_STEP_MS so humans can follow what happened.
+export const BOT_STEP_MS = 800
+// A dropped human keeps their seat. In a running game a bot plays it after this grace period
+// (the human reclaims it by reconnecting); in the lobby the seat is freed instead.
+export const TAKEOVER_GRACE_MS = 30_000
+export const LOBBY_GRACE_MS = 15_000
+// A room with nobody connected is deleted this long after its last activity
+export const ROOM_TTL_MS = 24 * 60 * 60 * 1000
+// Durable Object values max out at 128 KiB and the game log is unbounded, so persist only the tail
+const PERSISTED_LOG_ENTRIES = 100
+
+// Thin dispatcher: lobby rules live in src/game/lobby.ts, game rules in src/game/actions.ts,
+// the seat-filling policy in src/game/autopilot.ts. This file only wires messages, storage and timers.
 // Identity: the PartySocket connection id *is* the playerId. The client persists it in localStorage
 // and passes it as the socket `id`, so a refresh or reconnect resumes the same seat.
 export default class GameRoom implements Party.Server {
   gameState: GameState | null = null
+  // When each currently-disconnected human dropped (ms epoch); drives the grace periods
+  offline: Record<string, number> = {}
+  expiresAt = 0
+  // Injectable clock so tests can fast-forward the grace periods
+  clock: () => number = () => Date.now()
+
+  private announcedAutopilot = new Set<string>()
+  // Serialises storage writes + alarm scheduling so they land in order; tests await flush()
+  private pending: Promise<void> = Promise.resolve()
 
   constructor(readonly room: Party.Room) {}
+
+  async onStart() {
+    const stored = await this.room.storage.get<GameState>('state')
+    if (!stored) return
+    this.gameState = stored
+    this.offline = (await this.room.storage.get<Record<string, number>>('offline')) ?? {}
+    this.expiresAt = (await this.room.storage.get<number>('expiresAt')) ?? this.clock() + ROOM_TTL_MS
+
+    // Sockets don't survive a restart: nobody is connected yet, so every human starts their grace period now
+    const now = this.clock()
+    let state = stored
+    for (const p of stored.players) {
+      if (p.isBot) continue
+      const live = this.hasConnection(p.id)
+      state = setConnected(state, p.id, live)
+      if (live) delete this.offline[p.id]
+      else this.offline[p.id] ??= now
+    }
+    this.gameState = state
+    await this.schedule()
+  }
 
   onConnect(conn: Party.Connection) {
     // Reconnect: a known playerId reclaims its seat without needing to JOIN again
     if (this.gameState?.players.some(p => p.id === conn.id)) {
-      this.gameState = setConnected(this.gameState, conn.id, true)
+      this.markConnected(conn.id)
       this.broadcastState()
+      this.commit()
     } else {
       this.sendState(conn)
     }
@@ -36,17 +81,14 @@ export default class GameRoom implements Party.Server {
     const state = this.gameState
     if (!state || !state.players.some(p => p.id === conn.id)) return
     // The same player may have another tab open under the same id
-    const stillConnected = [...this.room.getConnections()].some(c => c !== conn && c.id === conn.id)
-    if (stillConnected) return
+    if (this.hasConnection(conn.id, conn)) return
 
-    if (state.phase === 'lobby') {
-      // Lobby seats carry no game state, so an abandoned one is freed (host passes to the next human)
-      this.applyLobby(leaveRoom(state, conn.id), conn)
-    } else {
-      // Mid-game a disconnect keeps the seat; bot takeover after a grace period comes later
-      this.gameState = setConnected(state, conn.id, false)
-      this.broadcastState()
-    }
+    // Disconnect != leave. Both phases keep the seat for a grace period; the alarm decides what
+    // happens when it runs out (free the lobby seat / let a bot take over the game seat).
+    this.offline[conn.id] = this.clock()
+    this.gameState = setConnected(state, conn.id, false)
+    this.broadcastState()
+    this.commit()
   }
 
   onMessage(message: string, sender: Party.Connection) {
@@ -71,7 +113,9 @@ export default class GameRoom implements Party.Server {
       case 'REMOVE_PLAYER':
         return this.applyLobby(removePlayer(this.gameState, sender.id, msg.playerId), sender)
       case 'START_GAME':
-        return this.applyLobby(startGame(this.gameState, sender.id), sender)
+        // A double-click (or a second tab) must not flash "already started" at someone who is in the game
+        if (this.gameState?.phase !== 'lobby' && this.gameState?.players.some(p => p.id === sender.id)) return
+        return this.applyLobby(startGame(this.gameState, sender.id, this.clock()), sender)
       case 'ACTION':
         return this.handleAction(msg.action, sender)
       case 'CHAT':
@@ -83,14 +127,43 @@ export default class GameRoom implements Party.Server {
     }
   }
 
+  // Runs whenever the room's single alarm fires. Everything time-based is recomputed from state,
+  // so it doesn't matter which deadline woke us (or that the process restarted in between).
+  async onAlarm() {
+    const now = this.clock()
+    await this.pending
+
+    if (now >= this.expiresAt && !this.anyConnection()) {
+      this.gameState = null
+      this.offline = {}
+      this.announcedAutopilot.clear()
+      await this.room.storage.deleteAll()
+      return
+    }
+
+    this.expireLobbySeats(now)
+    this.expireAuction(now)
+    this.runAutopilotStep(now)
+    this.commit()
+    await this.pending
+  }
+
+  /** Resolves once queued storage writes and alarm scheduling have finished (tests, onAlarm). */
+  flush(): Promise<void> {
+    return this.pending
+  }
+
+  // ─── Message handlers ────────────────────────────────────────────────────────
+
   private applyLobby(result: LobbyResult, sender: Party.Connection) {
     if (!result.ok) {
       this.send(sender, { type: 'ERROR', message: result.error })
       return
     }
     this.gameState = result.state
+    if (result.state) this.markConnected(sender.id)
     this.broadcastState()
-    if (result.state?.phase === 'playing') this.maybeRunBotTurn()
+    this.commit()
   }
 
   private handleChat(message: string, sender: Party.Connection) {
@@ -105,7 +178,7 @@ export default class GameRoom implements Party.Server {
       return
     }
     // All rule validation (turn order, phase, ownership, trades...) lives in the engine
-    const result = applyAction(this.gameState, sender.id, action)
+    const result = applyAction(this.gameState, sender.id, action, { now: this.clock() })
     if (!result.ok) {
       this.send(sender, { type: 'ERROR', message: result.error })
       return
@@ -113,14 +186,143 @@ export default class GameRoom implements Party.Server {
 
     this.gameState = result.state
     this.broadcast({ type: 'ACTION_RESULT', action, newState: this.gameState })
-    this.maybeRunBotTurn()
+    this.commit()
   }
 
-  private maybeRunBotTurn() {
-    if (!this.gameState || this.gameState.phase !== 'playing') return
-    const current = this.gameState.players[this.gameState.currentPlayerIndex]
-    if (!current.isBot) return
-    // Bot turns are computed server-side via src/game/bot in Phase 3
+  // ─── Timers ──────────────────────────────────────────────────────────────────
+
+  private expireLobbySeats(now: number) {
+    const start = this.gameState
+    if (!start || start.phase !== 'lobby') return
+    let state: GameState | null = start
+    for (const p of start.players) {
+      const since = this.offline[p.id]
+      if (!state || p.isBot || p.connected || since === undefined || now - since < LOBBY_GRACE_MS) continue
+      delete this.offline[p.id]
+      const left = leaveRoom(state, p.id)
+      if (left.ok) state = left.state
+    }
+    if (state === start) return
+    this.gameState = state
+    this.broadcastState()
+  }
+
+  // The auction timer is only enforced here; the engine just records `endTime`
+  private expireAuction(now: number) {
+    const state = this.gameState
+    if (!state || state.phase !== 'playing' || state.turnPhase !== 'auction' || !state.activeAuction) return
+    if (state.activeAuction.endTime > now) return
+    this.gameState = closeAuction(state)
+    this.broadcastState()
+  }
+
+  private runAutopilotStep(now: number) {
+    const state = this.gameState
+    // With nobody watching there's no point burning turns (and the room would never expire)
+    if (!state || state.phase !== 'playing' || !this.anyConnection()) return
+
+    const move = chooseAutopilotMove(state, id => this.isAutopiloted(id, now))
+    if (!move) return
+
+    let s = state
+    const seat = s.players.find(p => p.id === move.playerId)
+    if (seat && !seat.isBot && !this.announcedAutopilot.has(seat.id)) {
+      this.announcedAutopilot.add(seat.id)
+      s = addLog(s, seat.id, `${seat.name} is disconnected: autopilot is playing their seat`, 'system')
+    }
+    const result = applyAction(s, move.playerId, move.action, { now })
+    if (!result.ok) return // can't happen (the policy only picks legal moves); the next tick retries
+    this.gameState = result.state
+    this.broadcast({ type: 'ACTION_RESULT', action: move.action, newState: this.gameState })
+  }
+
+  /** Bots always; a human only once they've been gone longer than the grace period. */
+  private isAutopiloted(playerId: string, now: number): boolean {
+    const p = this.gameState?.players.find(x => x.id === playerId)
+    if (!p || p.isBankrupt) return false
+    if (p.isBot) return true
+    const since = this.offline[playerId]
+    return !p.connected && since !== undefined && now - since >= TAKEOVER_GRACE_MS
+  }
+
+  /** The earliest moment something needs to happen, or null if the room is idle. */
+  private nextWake(now: number): number | null {
+    const state = this.gameState
+    if (!state) return null
+    let wake = this.expiresAt
+
+    if (state.phase === 'lobby') {
+      for (const p of state.players) {
+        const since = this.offline[p.id]
+        if (!p.isBot && since !== undefined) wake = Math.min(wake, since + LOBBY_GRACE_MS)
+      }
+    } else if (state.phase === 'playing') {
+      if (state.turnPhase === 'auction' && state.activeAuction) wake = Math.min(wake, state.activeAuction.endTime)
+      for (const p of state.players) {
+        const since = this.offline[p.id]
+        if (!p.isBot && !p.isBankrupt && since !== undefined && since + TAKEOVER_GRACE_MS > now) {
+          wake = Math.min(wake, since + TAKEOVER_GRACE_MS)
+        }
+      }
+      if (this.anyConnection() && chooseAutopilotMove(state, id => this.isAutopiloted(id, now))) {
+        wake = Math.min(wake, now + BOT_STEP_MS)
+      }
+    }
+    return Math.max(wake, now + 1)
+  }
+
+  // ─── Persistence ─────────────────────────────────────────────────────────────
+
+  // Called after every state change: refreshes the room TTL, persists, and re-arms the alarm.
+  private commit() {
+    this.expiresAt = this.clock() + ROOM_TTL_MS
+    this.pending = this.pending.then(() => this.save().then(() => this.schedule())).catch(err => {
+      console.error('Failed to persist room', err)
+    })
+  }
+
+  private async save() {
+    const state = this.gameState
+    if (!state) {
+      await this.room.storage.deleteAll()
+      return
+    }
+    // Entries are written together so a crash can't leave state and offline map out of step
+    await this.room.storage.put({
+      state: { ...state, log: state.log.slice(-PERSISTED_LOG_ENTRIES) },
+      offline: this.offline,
+      expiresAt: this.expiresAt,
+    })
+  }
+
+  private async schedule() {
+    const now = this.clock()
+    const wake = this.nextWake(now)
+    if (wake === null) {
+      await this.room.storage.deleteAlarm()
+      return
+    }
+    // Never push an earlier pending alarm later: the handler recomputes everything when it fires
+    const existing = await this.room.storage.getAlarm()
+    if (existing !== null && existing > now && existing <= wake) return
+    await this.room.storage.setAlarm(wake)
+  }
+
+  // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+  private markConnected(playerId: string) {
+    if (!this.gameState) return
+    delete this.offline[playerId]
+    this.announcedAutopilot.delete(playerId)
+    this.gameState = setConnected(this.gameState, playerId, true)
+  }
+
+  private anyConnection(): boolean {
+    return !this.room.getConnections()[Symbol.iterator]().next().done
+  }
+
+  private hasConnection(playerId: string, except?: Party.Connection): boolean {
+    return [...this.room.getConnections()].some(c => c !== except && c.id === playerId)
   }
 
   private sendState(conn: Party.Connection) {

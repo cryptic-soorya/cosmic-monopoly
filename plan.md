@@ -272,7 +272,8 @@ export function usePartykit(roomId: string) {
 ### Phase 2 progress (2026-10-04)
 - ✅ Items 1–3: persistent `playerId` (= PartySocket id, localStorage), `Player.connected`, server lobby (`src/game/lobby.ts`: host = first human, `CONFIGURE`/`ADD_BOT`/`REMOVE_PLAYER`/`LEAVE`/`START_GAME`, 2–5 players, locked after start), `party/server.ts` is a thin dispatcher. Lobby seats are freed on disconnect; in-game disconnect only flips `connected`. Tests: `lobby.test.ts`, `party/server.test.ts` (mock room).
 - ✅ Minimal online UI (vertical slice): `/lobby` (create/join by code) → `/game/[roomId]` → `OnlineGame` (join form → `LobbyScreen` → `Arena` with `online` session: viewer acts only as themself, actions go to the server). Server sends `ROOM_EMPTY` so clients can tell an empty room from still-syncing. Verified against a real `partykit dev` with a 2-client WebSocket script; UI not yet clicked through in a browser.
-- ⏳ Remaining: `room.storage` persistence + 24h alarm, auction timeout alarm, bot takeover after grace period.
+- ✅ Items 4–6: `room.storage` persistence (state with log trimmed to 100 entries, offline map, TTL; restored in `onStart`), one recomputed alarm (`onAlarm`) driving the 24h empty-room cleanup, auction expiry (`closeAuction`), lobby-seat grace (15s) and bot takeover of disconnected humans (30s grace, reclaimable). `src/game/autopilot.ts` is the minimal seat-filling policy (bots + takeover); Phase 3 swaps in per-difficulty logic. Bots step every 800ms and pause while nobody is connected.
+- ✅ Game-start fixes: lobby disconnect/refresh no longer drops your seat/host instantly (grace period + "Offline" tag); bot-first or bot-next turns no longer stall the game; repeated START_GAME is ignored instead of toasting an error; start logs who rolls first.
 
 **Done when:** Two browser tabs can join same room, see each other's names, and sync basic state
 

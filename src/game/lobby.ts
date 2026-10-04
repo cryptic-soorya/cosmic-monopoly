@@ -1,7 +1,7 @@
 // Lobby rules: who can join, who is host, what the host may configure, and how a room starts.
 // Pure functions (no Partykit, no React) so the server stays a thin dispatcher and the rules are unit-testable.
 import type { BotDifficulty, GameSettings, GameState, Player, TokenType } from './types'
-import { createInitialState, createPlayer, DEFAULT_SETTINGS, SPEED_STARTING_CASH } from './engine'
+import { addLog, createInitialState, createPlayer, DEFAULT_SETTINGS, SPEED_STARTING_CASH } from './engine'
 
 export const TOKENS: TokenType[] = ['ship', 'planet', 'rocket', 'satellite', 'comet']
 export const MIN_PLAYERS = 2
@@ -146,7 +146,7 @@ export function startGame(state: GameState | null, requesterId: string, now = Da
 
   // Seats were created before the host finished configuring, so seed everyone's cash now
   const players = state.players.map(p => ({ ...p, cash: state.settings.startingCash }))
-  return ok({
+  const started: GameState = {
     ...state,
     players,
     phase: 'playing',
@@ -154,7 +154,8 @@ export function startGame(state: GameState | null, requesterId: string, now = Da
     currentPlayerIndex: 0,
     turnCount: 0,
     startedAt: now,
-  })
+  }
+  return ok(addLog(started, null, `The game begins. ${players[0].name} rolls first.`, 'system'))
 }
 
 export function setConnected(state: GameState, playerId: string, connected: boolean): GameState {
