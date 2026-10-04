@@ -18,6 +18,8 @@ import { TradeModal } from './TradeModal'
 import { ErrorToast } from './ErrorToast'
 import { CardModal } from './CardModal'
 import { BankruptcyOverlay } from './BankruptcyOverlay'
+import { EventToasts } from './EventToasts'
+import { TransactionBurst } from './TransactionBurst'
 import { GameOverSummary } from './GameOverSummary'
 
 // three.js can't run on the server, so the 3D board is client-only and loads in its own chunk.
@@ -175,6 +177,8 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
         />
       )}
 
+      <EventToasts state={state} />
+      <TransactionBurst state={state} />
       <BankruptcyOverlay state={state} />
       <ErrorToast />
     </main>
