@@ -560,13 +560,11 @@ export function handleSquareLanding(state: GameState): GameState {
     }
 
     case 'chance': {
-      const { state: s, card } = drawCard(state, 'chance')
-      return addLog(s, player.id, `${player.name} draws Chance: "${card.text}"`, 'card', { deck: 'chance', text: card.text })
+      return drawCard(state, 'chance').state
     }
 
     case 'community_chest': {
-      const { state: s, card } = drawCard(state, 'community')
-      return addLog(s, player.id, `${player.name} draws Community Chest: "${card.text}"`, 'card', { deck: 'community', text: card.text })
+      return drawCard(state, 'community').state
     }
 
     case 'property': {
@@ -868,6 +866,10 @@ export function drawCard(
 
   const [card, ...remaining] = cards
   let s: GameState = { ...state, [deckKey]: remaining, [discardKey]: [...discard, card] }
+  // Log the draw before the effect so the feed reads "draws → sent to Jail", not the reverse
+  const drawer = currentPlayer(s)
+  const deckName = deck === 'chance' ? 'Chance' : 'Community Chest'
+  s = addLog(s, drawer.id, `${drawer.name} draws ${deckName}: "${card.text}"`, 'card', { deck, text: card.text })
   s = applyCardEffect(s, card)
   if (card.effect.type === 'get_out_of_jail_free') {
     // The player holds it; it re-enters the discard pile when used (see returnJailCards)
