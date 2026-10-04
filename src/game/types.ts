@@ -214,6 +214,7 @@ export interface GameState {
   turnPhase: TurnPhase
   debts: Debt[]
   startedAt: number // ms epoch; drives the `maxTurnMinutes` game time limit
+  pausedAt?: number // ms epoch while the host has the game paused; absent = running
 }
 
 // ─── Game Actions ─────────────────────────────────────────────────────────────
@@ -259,6 +260,9 @@ export type ClientMessage =
   | { type: 'ADD_BOT'; difficulty: BotDifficulty } // host, lobby only
   | { type: 'REMOVE_PLAYER'; playerId: string } // host, lobby only
   | { type: 'START_GAME' } // host, lobby only
+  | { type: 'PAUSE' } // host, running game only
+  | { type: 'RESUME' } // host, paused game only
+  | { type: 'UNDO' } // host, only shortly after a human's last action
   | { type: 'ACTION'; action: GameAction }
   | { type: 'CHAT'; message: string }
   | { type: 'REQUEST_STATE' }

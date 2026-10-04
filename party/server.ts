@@ -4,6 +4,7 @@ import { applyAction, expireTrade } from '../src/game/actions'
 import { chooseBotMove } from '../src/game/bot'
 import { createTradeAdvisor, type TradeAdvisor } from '../src/game/bot/hard'
 import { addLog, closeAuction } from '../src/game/engine'
+import { pauseGame, resumeGame, undoToSnapshot, type PauseResult } from '../src/game/pause'
 import {
   joinRoom,
   leaveRoom,
@@ -40,6 +41,9 @@ export default class GameRoom implements Party.Server {
   // Injectable clock so tests can fast-forward the grace periods
   clock: () => number = () => Date.now()
 
+  // The state before the last *human* action, for the host's short undo window. In memory only: an undo
+  // that survived a restart would be a surprise, and bots / timers clear it because they move the game on.
+  private undoSnapshot: { state: GameState; at: number } | null = null
   private announcedAutopilot = new Set<string>()
   // Gemini's verdict per trade offer id, for Hard bots. 'pending' parks the bot's answer until it lands.
   private tradeAdvice = new Map<string, 'pending' | 'accept' | 'reject'>()
@@ -120,6 +124,12 @@ export default class GameRoom implements Party.Server {
         // A double-click (or a second tab) must not flash "already started" at someone who is in the game
         if (this.gameState?.phase !== 'lobby' && this.gameState?.players.some(p => p.id === sender.id)) return
         return this.applyLobby(startGame(this.gameState, sender.id, this.clock()), sender)
+      case 'PAUSE':
+        return this.applyHostControl(pauseGame(this.gameState, sender.id, this.clock()), sender)
+      case 'RESUME':
+        return this.applyHostControl(resumeGame(this.gameState, sender.id, this.clock()), sender)
+      case 'UNDO':
+        return this.handleUndo(sender)
       case 'ACTION':
         return this.handleAction(msg.action, sender)
       case 'CHAT':
@@ -171,6 +181,33 @@ export default class GameRoom implements Party.Server {
     this.commit()
   }
 
+  private applyHostControl(result: PauseResult, sender: Party.Connection) {
+    if (!result.ok) {
+      this.send(sender, { type: 'ERROR', message: result.error })
+      return
+    }
+    this.undoSnapshot = null
+    this.gameState = result.state
+    this.broadcastState()
+    this.commit()
+  }
+
+  private handleUndo(sender: Party.Connection) {
+    if (!this.gameState || !this.undoSnapshot) {
+      this.send(sender, { type: 'ERROR', message: 'Nothing to undo' })
+      return
+    }
+    const result = undoToSnapshot(this.gameState, this.undoSnapshot, sender.id, this.clock())
+    if (!result.ok) {
+      this.send(sender, { type: 'ERROR', message: result.error })
+      return
+    }
+    this.undoSnapshot = null
+    this.gameState = result.state
+    this.broadcastState()
+    this.commit()
+  }
+
   private handleChat(message: string, sender: Party.Connection) {
     if (!this.gameState?.players.some(p => p.id === sender.id)) return
     const text = String(message).trim().slice(0, MAX_CHAT_LENGTH)
@@ -189,6 +226,7 @@ export default class GameRoom implements Party.Server {
       return
     }
 
+    this.undoSnapshot = { state: this.gameState, at: this.clock() }
     this.gameState = result.state
     this.broadcast({ type: 'ACTION_RESULT', action, newState: this.gameState })
     this.commit()
@@ -215,7 +253,7 @@ export default class GameRoom implements Party.Server {
   // The auction timer is only enforced here; the engine just records `endTime`
   private expireAuction(now: number) {
     const state = this.gameState
-    if (!state || state.phase !== 'playing' || state.turnPhase !== 'auction' || !state.activeAuction) return
+    if (!state || state.phase !== 'playing' || state.pausedAt || state.turnPhase !== 'auction' || !state.activeAuction) return
     if (state.activeAuction.endTime > now) return
     this.gameState = closeAuction(state)
     this.broadcastState()
@@ -224,7 +262,7 @@ export default class GameRoom implements Party.Server {
   // Like the auction timer, an unanswered offer is only enforced here
   private expireTradeOffer(now: number) {
     const state = this.gameState
-    if (!state || state.phase !== 'playing' || !state.activeTrade) return
+    if (!state || state.phase !== 'playing' || state.pausedAt || !state.activeTrade) return
     const next = expireTrade(state, now)
     if (next === state) return
     this.gameState = next
@@ -234,7 +272,7 @@ export default class GameRoom implements Party.Server {
   private runAutopilotStep(now: number) {
     const state = this.gameState
     // With nobody watching there's no point burning turns (and the room would never expire)
-    if (!state || state.phase !== 'playing' || !this.anyConnection()) return
+    if (!state || state.phase !== 'playing' || state.pausedAt || !this.anyConnection()) return
 
     this.requestTradeAdvice(state)
     const move = chooseBotMove(state, id => this.isAutopiloted(id, now), { tradeAdvice: this.adviceFor })
@@ -247,6 +285,7 @@ export default class GameRoom implements Party.Server {
       s = addLog(s, seat.id, `${seat.name} is disconnected: autopilot is playing their seat`, 'system')
     }
     const result = applyAction(s, move.playerId, move.action, { now })
+    this.undoSnapshot = null // the game moved on without a human
     if (!result.ok) return // can't happen (the policy only picks legal moves); the next tick retries
     this.gameState = result.state
     this.broadcast({ type: 'ACTION_RESULT', action: move.action, newState: this.gameState })
@@ -310,8 +349,9 @@ export default class GameRoom implements Party.Server {
         if (!p.isBot && since !== undefined) wake = Math.min(wake, since + LOBBY_GRACE_MS)
       }
     } else if (state.phase === 'playing') {
-      if (state.turnPhase === 'auction' && state.activeAuction) wake = Math.min(wake, state.activeAuction.endTime)
-      if (state.activeTrade?.expiresAt) wake = Math.min(wake, state.activeTrade.expiresAt)
+      // A paused game has no deadlines to wake for; resuming shifts them and re-arms the alarm
+      if (!state.pausedAt && state.turnPhase === 'auction' && state.activeAuction) wake = Math.min(wake, state.activeAuction.endTime)
+      if (!state.pausedAt && state.activeTrade?.expiresAt) wake = Math.min(wake, state.activeTrade.expiresAt)
       for (const p of state.players) {
         const since = this.offline[p.id]
         if (!p.isBot && !p.isBankrupt && since !== undefined && since + TAKEOVER_GRACE_MS > now) {

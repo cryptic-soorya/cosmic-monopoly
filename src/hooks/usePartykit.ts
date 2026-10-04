@@ -118,11 +118,15 @@ export function usePartykit(roomId: string) {
     send({ type: 'ACTION', action })
   }, [send])
 
+  const pause = useCallback(() => send({ type: 'PAUSE' }), [send])
+  const resume = useCallback(() => send({ type: 'RESUME' }), [send])
+  const undo = useCallback(() => send({ type: 'UNDO' }), [send])
+
   const sendChat = useCallback((message: string) => {
     send({ type: 'CHAT', message })
   }, [send])
 
   const isConnected = useGameStore(s => s.isConnected)
 
-  return { isConnected, join, leave, configure, addBot, removePlayer, startGame, sendAction, sendChat }
+  return { isConnected, join, leave, configure, addBot, removePlayer, startGame, sendAction, sendChat, pause, resume, undo }
 }

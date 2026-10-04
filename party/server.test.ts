@@ -210,6 +210,67 @@ describe('GameRoom in a running game', () => {
   })
 })
 
+describe('GameRoom host controls', () => {
+  function started() {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    const b = t.connect('bob'); t.send(b, { type: 'JOIN', playerName: 'Bob', token: 'planet' })
+    t.send(a, { type: 'START_GAME' })
+    return { ...t, a, b }
+  }
+
+  it('only the host can pause; a paused game rejects actions until resumed', () => {
+    const t = started()
+    t.send(t.b, { type: 'PAUSE' })
+    expect(t.b.last('ERROR')!.message).toMatch(/host/i)
+    t.send(t.a, { type: 'PAUSE' })
+    expect(state(t).pausedAt).toBeDefined()
+    t.send(t.a, { type: 'ACTION', action: { type: 'ROLL_DICE' } })
+    expect(t.a.last('ERROR')!.message).toMatch(/paused/i)
+    t.send(t.a, { type: 'RESUME' })
+    expect(state(t).pausedAt).toBeUndefined()
+    t.send(t.a, { type: 'ACTION', action: { type: 'ROLL_DICE' } })
+    expect(t.a.last('ACTION_RESULT')).toBeDefined()
+  })
+
+  it('freezes bots while paused', async () => {
+    const t = setup()
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'easy' })
+    t.send(a, { type: 'START_GAME' })
+    t.server.gameState = { ...state(t), currentPlayerIndex: 1 }
+    t.send(a, { type: 'PAUSE' })
+    const logLength = state(t).log.length
+    t.advance(BOT_STEP_MS * 3)
+    await t.alarm()
+    expect(state(t).log).toHaveLength(logLength)
+  })
+
+  it('host can undo a human action inside the window, but not afterwards', () => {
+    const t = started()
+    const before = state(t).turnPhase
+    t.send(t.a, { type: 'ACTION', action: { type: 'ROLL_DICE' } })
+    expect(state(t).turnPhase).not.toBe(before)
+    t.send(t.b, { type: 'UNDO' })
+    expect(t.b.last('ERROR')!.message).toMatch(/host/i)
+    t.send(t.a, { type: 'UNDO' })
+    expect(state(t).turnPhase).toBe(before)
+
+    t.send(t.a, { type: 'ACTION', action: { type: 'ROLL_DICE' } })
+    t.advance(6_000)
+    t.send(t.a, { type: 'UNDO' })
+    expect(t.a.last('ERROR')!.message).toMatch(/late/i)
+  })
+
+  it('lets a late arrival watch the running game without being able to act', () => {
+    const t = started()
+    const watcher = t.connect('watcher')
+    expect(watcher.last('GAME_STATE')!.state.phase).toBe('playing')
+    t.send(watcher, { type: 'ACTION', action: { type: 'ROLL_DICE' } })
+    expect(watcher.last('ERROR')).toBeDefined()
+  })
+})
+
 describe('GameRoom game start', () => {
   it('ignores a repeated START_GAME from a seated player instead of erroring', () => {
     const t = setup()

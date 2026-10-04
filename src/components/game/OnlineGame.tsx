@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { usePartykit } from '@/hooks/usePartykit'
+import { getHostId } from '@/game/lobby'
 import { useGameStore } from '@/store/gameStore'
 import { StarField } from '@/components/ui/StarField'
 import { CosmicButton } from '@/components/ui/CosmicButton'
@@ -15,7 +16,7 @@ import { ErrorToast } from './ErrorToast'
 // lobby, or the running game. No game logic lives here.
 export function OnlineGame({ roomId }: { roomId: string }) {
   const router = useRouter()
-  const { isConnected, join, leave, configure, addBot, removePlayer, startGame, sendAction } = usePartykit(roomId)
+  const { isConnected, join, leave, configure, addBot, removePlayer, startGame, sendAction, pause, resume, undo } = usePartykit(roomId)
   const state = useGameStore(s => s.state)
   const selfId = useGameStore(s => s.selfId)
   const hasSynced = useGameStore(s => s.hasSynced)
@@ -45,16 +46,16 @@ export function OnlineGame({ roomId }: { roomId: string }) {
         }}
       />
     )
-  } else if (state && seated) {
+  } else if (state && (seated || state.phase !== 'lobby')) {
+    // Seated players play; anyone arriving after the start watches (the server only ever lets seated ids act)
+    const hostControls = seated && getHostId(state) === selfId ? { pause, resume, undo } : undefined
     return (
       <>
         <StarField />
-        <Arena state={state} online={{ viewerId: selfId, roomId, isConnected, send: sendAction }} />
+        <Arena state={state} online={{ viewerId: selfId, roomId, isConnected, send: sendAction, spectating: !seated, hostControls }} />
         <ErrorToast />
       </>
     )
-  } else if (state && state.phase !== 'lobby') {
-    body = <Splash text="This game has already started." action={() => router.push('/lobby')} actionLabel="Back to lobby" />
   } else {
     body = <JoinForm roomId={roomId} onJoin={join} />
   }

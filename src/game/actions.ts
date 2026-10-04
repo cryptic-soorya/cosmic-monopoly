@@ -86,6 +86,7 @@ function reduceAction(
   opts: ActionOptions,
 ): ActionResult {
   if (state.phase !== 'playing') return fail('Game is not in progress')
+  if (state.pausedAt) return fail('The game is paused')
   const actor = state.players.find(p => p.id === playerId)
   if (!actor || actor.isBankrupt) return fail('Unknown or eliminated player')
 
@@ -230,7 +231,7 @@ function reduceAction(
 // PLACE_BID is listed once at the minimum legal bid (any higher affordable amount is also legal).
 export function getLegalActions(state: GameState, playerId: string): GameAction[] {
   const player = state.players.find(p => p.id === playerId)
-  if (!player) return []
+  if (!player || state.pausedAt) return []
 
   const candidates: GameAction[] = [
     { type: 'ROLL_DICE' },

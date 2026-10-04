@@ -30,8 +30,8 @@ export function CosmicModal({ title, eyebrow, children, onClose, wide }: CosmicM
         role="dialog"
         aria-label={title}
         className={cn(
-          'relative max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-[var(--cosmic-border-bright)]',
-          'bg-cosmic-deep/95 p-6 shadow-[var(--glow-nebula)]',
+          'relative max-h-[90dvh] w-full overflow-y-auto rounded-2xl border border-[var(--cosmic-border-bright)]',
+          'bg-cosmic-deep/95 p-4 shadow-[var(--glow-nebula)] sm:p-6',
           wide ? 'max-w-3xl' : 'max-w-md',
         )}
       >

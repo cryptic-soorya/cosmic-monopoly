@@ -19,6 +19,7 @@ import { ErrorToast } from './ErrorToast'
 import { CardModal } from './CardModal'
 import { BankruptcyOverlay } from './BankruptcyOverlay'
 import { EventToasts } from './EventToasts'
+import { RotateHint } from './RotateHint'
 import { TransactionBurst } from './TransactionBurst'
 import { GameOverSummary } from './GameOverSummary'
 
@@ -40,6 +41,10 @@ export interface OnlineSession {
   roomId: string
   isConnected: boolean
   send: (action: GameAction) => void
+  // Not seated in this game: sees everything, can do nothing
+  spectating?: boolean
+  // Present only for the host (the first human seat)
+  hostControls?: { pause: () => void; resume: () => void; undo: () => void }
 }
 
 export function Arena({ state, online }: { state: GameState; online?: OnlineSession }) {
@@ -110,6 +115,19 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
               <span className={`font-mono text-[10px] uppercase tracking-widest ${online.isConnected ? 'text-cosmic-plasma' : 'text-cosmic-danger'}`}>
                 {online.isConnected ? 'Connected' : 'Reconnecting…'}
               </span>
+              {online.spectating && (
+                <span className="rounded-full border border-cosmic-ion/40 px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest text-cosmic-ion">Spectating</span>
+              )}
+              {online.hostControls && state.phase === 'playing' && (
+                <>
+                  <CosmicButton variant="ghost" size="sm" disabled={!!state.pausedAt} onClick={online.hostControls.undo}>
+                    Undo
+                  </CosmicButton>
+                  <CosmicButton variant="ghost" size="sm" disabled={!!state.pausedAt} onClick={online.hostControls.pause}>
+                    Pause
+                  </CosmicButton>
+                </>
+              )}
               <CosmicButton variant="ghost" size="sm" disabled={state.phase !== 'playing' || !viewer || viewer.isBankrupt} onClick={() => setTradeOpen(true)}>
                 Trade
               </CosmicButton>
@@ -132,6 +150,8 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
           )}
         </div>
       </header>
+
+      <RotateHint />
 
       <div className="grid flex-1 items-start gap-4 xl:grid-cols-[300px_minmax(0,1fr)_340px]">
         <aside className="order-2 xl:order-1">
@@ -175,6 +195,20 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
           actionLabel={online ? 'Back to lobby' : 'New game'}
           onAction={online ? () => router.push('/lobby') : reset}
         />
+      )}
+
+      {state.pausedAt && (
+        <div role="alert" className="fixed inset-0 z-[160] grid place-items-center bg-cosmic-void/80 p-4 backdrop-blur-sm">
+          <div className="text-center">
+            <p className="font-mono text-[10px] uppercase tracking-[0.5em] text-cosmic-ion">Time dilation</p>
+            <h2 className="mt-2 font-display text-2xl font-black uppercase tracking-[0.2em] text-white">Game paused</h2>
+            {online?.hostControls ? (
+              <CosmicButton variant="primary" className="mt-6" onClick={online.hostControls.resume}>Resume</CosmicButton>
+            ) : (
+              <p className="mt-3 text-sm text-slate-400">Waiting for the host to resume…</p>
+            )}
+          </div>
+        </div>
       )}
 
       <EventToasts state={state} />

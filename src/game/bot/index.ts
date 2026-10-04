@@ -46,7 +46,7 @@ export function chooseBotMove(
   isControlled: (playerId: string) => boolean,
   options: BotOptions = {},
 ): BotMove | null {
-  if (state.phase !== 'playing') return null
+  if (state.phase !== 'playing' || state.pausedAt) return null
   const current = state.players[state.currentPlayerIndex]
   if (!current) return null
 
