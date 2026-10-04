@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
@@ -15,6 +15,7 @@ import { Token3D } from './Token3D'
 import { Dice3D } from './Dice3D'
 import { CameraRig, DEFAULT_VIEW } from './CameraRig'
 import { useCosmicPalette } from './palette'
+import { useReducedMotion } from '@/hooks/useReducedMotion'
 
 interface Board3DProps {
   state: GameState
@@ -22,21 +23,6 @@ interface Board3DProps {
   onSelectSquare: (squareIndex: number) => void
   /** the turn controls (CenterConsole in its "hud" variant), shown under the 3D view */
   children: ReactNode
-}
-
-/**
- * Respect the OS "reduce motion" setting: tokens snap, the camera stops auto-moving.
- * useSyncExternalStore is React's built-in way to subscribe to something outside React
- * (here, a media query) without the effect + setState dance.
- */
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
-function subscribeReducedMotion(onChange: () => void): () => void {
-  const mq = window.matchMedia(REDUCED_MOTION)
-  mq.addEventListener('change', onChange)
-  return () => mq.removeEventListener('change', onChange)
-}
-function useReducedMotion(): boolean {
-  return useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED_MOTION).matches, () => false)
 }
 
 /** Canvas text needs the web fonts loaded first, or tiles get drawn in a fallback font. */

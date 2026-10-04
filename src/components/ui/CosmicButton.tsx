@@ -23,23 +23,22 @@ const SIZES: Record<ButtonSize, string> = {
   lg: 'px-6 py-3.5 text-sm tracking-[0.2em]',
 }
 
+/** The button look as a class string, so links (`<Link>`) can share it without nesting a button in an anchor. */
+export function cosmicButtonClass(variant: ButtonVariant = 'ghost', size: ButtonSize = 'md', className?: string): string {
+  return cn(
+    'inline-flex items-center justify-center rounded-lg font-display font-semibold uppercase transition-all duration-200 active:scale-[0.97]',
+    'disabled:cursor-not-allowed disabled:opacity-35 disabled:shadow-none disabled:hover:brightness-100',
+    VARIANTS[variant],
+    SIZES[size],
+    className,
+  )
+}
+
 interface CosmicButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant
   size?: ButtonSize
 }
 
 export function CosmicButton({ variant = 'ghost', size = 'md', className, type = 'button', ...rest }: CosmicButtonProps) {
-  return (
-    <button
-      type={type}
-      className={cn(
-        'rounded-lg font-display font-semibold uppercase transition-all duration-200 active:scale-[0.97]',
-        'disabled:cursor-not-allowed disabled:opacity-35 disabled:shadow-none disabled:hover:brightness-100',
-        VARIANTS[variant],
-        SIZES[size],
-        className,
-      )}
-      {...rest}
-    />
-  )
+  return <button type={type} className={cosmicButtonClass(variant, size, className)} {...rest} />
 }

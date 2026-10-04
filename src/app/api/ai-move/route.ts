@@ -4,11 +4,19 @@
 import { timingSafeEqual } from 'node:crypto'
 import { parseDecision } from '@/game/bot/hard'
 
-// Verified against Google's docs when this was written; override without a deploy via GEMINI_MODEL
-const DEFAULT_MODEL = 'gemini-3.6-flash'
+// Override without a deploy via GEMINI_MODEL
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 const MAX_PROMPT_CHARS = 1000
 const MAX_OUTPUT_TOKENS = 200
-const UPSTREAM_TIMEOUT_MS = 4000
+const UPSTREAM_TIMEOUT_MS = 4000 // total budget across all key attempts
+
+// Keys come from GEMINI_API_KEYS (comma-separated) and/or GEMINI_API_KEY. Requests round-robin across
+// them so load spreads out, and a failing key (quota, revoked, 5xx) is skipped for the next one.
+let nextKey = 0
+function geminiKeys(): string[] {
+  const raw = `${process.env.GEMINI_API_KEYS ?? ''},${process.env.GEMINI_API_KEY ?? ''}`
+  return [...new Set(raw.split(',').map(k => k.trim()).filter(Boolean))]
+}
 
 function authorized(request: Request): boolean {
   const secret = process.env.PARTYKIT_SECRET
@@ -26,8 +34,8 @@ interface GeminiResponse {
 export async function POST(request: Request): Promise<Response> {
   if (!authorized(request)) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const apiKey = process.env.GEMINI_API_KEY
-  if (!apiKey) return Response.json({ error: 'Gemini is not configured' }, { status: 503 })
+  const keys = geminiKeys()
+  if (keys.length === 0) return Response.json({ error: 'Gemini is not configured' }, { status: 503 })
 
   let prompt: unknown
   try {
@@ -40,21 +48,28 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const model = process.env.GEMINI_MODEL || DEFAULT_MODEL
-  let upstream: Response
-  try {
-    upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 },
-      }),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    })
-  } catch {
-    return Response.json({ error: 'Gemini request failed' }, { status: 502 })
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 },
+  })
+  const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+
+  const start = nextKey++ % keys.length
+  let upstream: Response | null = null
+  for (let i = 0; i < keys.length; i++) {
+    const apiKey = keys[(start + i) % keys.length]
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body, signal })
+      if (res.ok) {
+        upstream = res
+        break
+      }
+    } catch {
+      break // timed out: no budget left to try another key
+    }
   }
-  if (!upstream.ok) return Response.json({ error: 'Gemini request failed' }, { status: 502 })
+  if (!upstream) return Response.json({ error: 'Gemini request failed' }, { status: 502 })
 
   const data = (await upstream.json()) as GeminiResponse
   const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? ''

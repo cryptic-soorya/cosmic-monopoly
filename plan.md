@@ -340,7 +340,7 @@ Reply ACCEPT or REJECT. One sentence reason.`
 ### Phase 3 progress (2026-10-04)
 - ✅ `src/game/bot/`: `index.ts` is the shared turn loop (`chooseBotMove`, replaces `autopilot.ts`); `easy.ts`/`medium.ts`/`hard.ts` are `BotPolicy` objects (buy, max bid, jail, build/unmortgage, trade). Every move is picked from `getLegalActions`.
 - ✅ Hard bot: Medium + buys when it stays liquid ($100) + 10% bid premium. Trade offers go to Gemini via `createTradeAdvisor` (3s min interval, prompt-keyed cache, Medium fallback on any failure, heuristic veto when Gemini accepts a trade scoring below -$50).
-- ✅ `/api/ai-move`: `x-partykit-secret` auth, server-only key, 4s timeout, returns `{ decision, reasoning }`. Model `gemini-3.6-flash` (override `GEMINI_MODEL`); called with plain `fetch`, so no SDK dependency.
+- ✅ `/api/ai-move`: `x-partykit-secret` auth, server-only key, 4s timeout, returns `{ decision, reasoning }`. Model `gemini-3.5-flash-lite` (override `GEMINI_MODEL`); keys from `GEMINI_API_KEYS` (comma-separated) + `GEMINI_API_KEY`, round-robin with failover on any non-OK reply; called with plain `fetch`, so no SDK dependency.
 - ✅ Server: Hard bot answers a trade only after the advisor resolves (`pending` parks the step; completion re-arms the alarm). Needs `APP_URL` + `PARTYKIT_SECRET` in the Partykit env, otherwise Hard plays by heuristic.
 - ✅ A human seat on takeover plays Medium but rejects all trades.
 - ⏳ Not done: Gemini for late-game *buy* decisions; bots *proposing* trades. Not run against live Gemini (no key in this env).
