@@ -1,7 +1,8 @@
 import type * as Party from 'partykit/server'
 import type { ClientMessage, ServerMessage, GameState, GameAction } from '../src/game/types'
 import { applyAction } from '../src/game/actions'
-import { chooseAutopilotMove } from '../src/game/autopilot'
+import { chooseBotMove } from '../src/game/bot'
+import { createTradeAdvisor, type TradeAdvisor } from '../src/game/bot/hard'
 import { addLog, closeAuction } from '../src/game/engine'
 import {
   joinRoom,
@@ -28,7 +29,7 @@ export const ROOM_TTL_MS = 24 * 60 * 60 * 1000
 const PERSISTED_LOG_ENTRIES = 100
 
 // Thin dispatcher: lobby rules live in src/game/lobby.ts, game rules in src/game/actions.ts,
-// the seat-filling policy in src/game/autopilot.ts. This file only wires messages, storage and timers.
+// bot policies in src/game/bot/. This file only wires messages, storage and timers.
 // Identity: the PartySocket connection id *is* the playerId. The client persists it in localStorage
 // and passes it as the socket `id`, so a refresh or reconnect resumes the same seat.
 export default class GameRoom implements Party.Server {
@@ -40,6 +41,9 @@ export default class GameRoom implements Party.Server {
   clock: () => number = () => Date.now()
 
   private announcedAutopilot = new Set<string>()
+  // Gemini's verdict per trade offer id, for Hard bots. 'pending' parks the bot's answer until it lands.
+  private tradeAdvice = new Map<string, 'pending' | 'accept' | 'reject'>()
+  private advisor: TradeAdvisor | null | undefined // undefined = not built yet, null = not configured
   // Serialises storage writes + alarm scheduling so they land in order; tests await flush()
   private pending: Promise<void> = Promise.resolve()
 
@@ -221,7 +225,8 @@ export default class GameRoom implements Party.Server {
     // With nobody watching there's no point burning turns (and the room would never expire)
     if (!state || state.phase !== 'playing' || !this.anyConnection()) return
 
-    const move = chooseAutopilotMove(state, id => this.isAutopiloted(id, now))
+    this.requestTradeAdvice(state)
+    const move = chooseBotMove(state, id => this.isAutopiloted(id, now), { tradeAdvice: this.adviceFor })
     if (!move) return
 
     let s = state
@@ -234,6 +239,43 @@ export default class GameRoom implements Party.Server {
     if (!result.ok) return // can't happen (the policy only picks legal moves); the next tick retries
     this.gameState = result.state
     this.broadcast({ type: 'ACTION_RESULT', action: move.action, newState: this.gameState })
+  }
+
+  private adviceFor = (tradeId: string) => this.tradeAdvice.get(tradeId)
+
+  /**
+   * A Hard bot facing a trade offer asks Gemini once per offer. The call runs beside the bot
+   * step (which waits while it is 'pending') and re-arms the alarm when it lands. Without a
+   * configured endpoint nothing is requested and the bot decides by its own heuristic.
+   */
+  private requestTradeAdvice(state: GameState) {
+    const trade = state.activeTrade
+    const bot = trade && state.players.find(p => p.id === trade.toPlayerId)
+    if (!trade || !bot?.isBot || bot.botDifficulty !== 'hard' || this.tradeAdvice.has(trade.id)) return
+    const advisor = this.getAdvisor()
+    if (!advisor) return
+
+    if (this.tradeAdvice.size > 20) this.tradeAdvice.clear()
+    this.tradeAdvice.set(trade.id, 'pending')
+    void advisor.advise(state, trade).then(advice => {
+      this.tradeAdvice.set(trade.id, advice.decision)
+      const live = this.gameState
+      if (live?.activeTrade?.id === trade.id && advice.source === 'gemini') {
+        this.gameState = addLog(live, bot.id, `${bot.name} weighs the offer: ${advice.reason}`, 'system')
+        this.broadcastState()
+      }
+      this.commit()
+    })
+  }
+
+  private getAdvisor(): TradeAdvisor | null {
+    if (this.advisor === undefined) {
+      const { APP_URL, PARTYKIT_SECRET } = this.room.env as Record<string, string | undefined>
+      this.advisor = APP_URL && PARTYKIT_SECRET
+        ? createTradeAdvisor({ endpoint: `${APP_URL.replace(/\/$/, '')}/api/ai-move`, secret: PARTYKIT_SECRET, now: () => this.clock() })
+        : null
+    }
+    return this.advisor
   }
 
   /** Bots always; a human only once they've been gone longer than the grace period. */
@@ -264,7 +306,7 @@ export default class GameRoom implements Party.Server {
           wake = Math.min(wake, since + TAKEOVER_GRACE_MS)
         }
       }
-      if (this.anyConnection() && chooseAutopilotMove(state, id => this.isAutopiloted(id, now))) {
+      if (this.anyConnection() && chooseBotMove(state, id => this.isAutopiloted(id, now), { tradeAdvice: this.adviceFor })) {
         wake = Math.min(wake, now + BOT_STEP_MS)
       }
     }

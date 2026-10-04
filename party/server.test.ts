@@ -25,6 +25,7 @@ class MockStorage {
 
 class MockRoom {
   id = 'room-1'
+  env: Record<string, string> = {}
   storage = new MockStorage()
   conns = new Set<MockConnection>()
   broadcast(data: string) { this.conns.forEach(c => c.send(data)) }
@@ -377,5 +378,59 @@ describe('GameRoom autopilot', () => {
     await t.alarm()
     expect(JSON.stringify(state(t).log)).toBe(before)
     expect(state(t).currentPlayerIndex).toBe(1)
+  })
+})
+
+describe('GameRoom hard bot trades', () => {
+  function withHardBot(env: Record<string, string>) {
+    const t = setup()
+    Object.assign(t.room.env, env)
+    const a = t.connect('alice'); t.send(a, { type: 'JOIN', playerName: 'Alice', token: 'ship' })
+    t.send(a, { type: 'ADD_BOT', difficulty: 'hard' })
+    t.send(a, { type: 'START_GAME' })
+    const botId = state(t).players[1].id
+    // A free $100 gift: the Medium heuristic accepts it, so a REJECT can only have come from Gemini
+    t.server.gameState = {
+      ...state(t),
+      activeTrade: {
+        id: 'tr1', fromPlayerId: 'alice', toPlayerId: botId, status: 'pending',
+        giving: { properties: [], cash: 100, getOutOfJailCards: 0 },
+        receiving: { properties: [], cash: 0, getOutOfJailCards: 0 },
+      },
+    }
+    t.disconnect(t.connect('ghost')) // any commit re-arms the alarm
+    return { ...t, a }
+  }
+  const gemini = (decision: string, reasoning = 'Not interested.') =>
+    jest.spyOn(global, 'fetch').mockResolvedValue(new Response(JSON.stringify({ decision, reasoning })))
+  afterEach(() => jest.restoreAllMocks())
+
+  it('waits for Gemini, then follows its verdict and logs the reasoning', async () => {
+    const spy = gemini('REJECT')
+    const t = withHardBot({ APP_URL: 'http://app.test/', PARTYKIT_SECRET: 's3cret' })
+    await t.flush()
+
+    t.advance(BOT_STEP_MS)
+    await t.alarm() // asks Gemini; the bot answers only once the verdict is in
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy.mock.calls[0][0]).toBe('http://app.test/api/ai-move')
+
+    await t.flush()
+    t.advance(BOT_STEP_MS)
+    await t.alarm()
+    expect(state(t).activeTrade).toBeNull()
+    expect(state(t).players[0].cash).toBe(1500) // rejected: nothing changed hands
+    expect(state(t).log.some(l => /weighs the offer: Not interested/.test(l.message))).toBe(true)
+  })
+
+  it('plays by heuristic, without calling out, when the AI proxy is not configured', async () => {
+    const spy = gemini('REJECT')
+    const t = withHardBot({})
+    await t.flush()
+    t.advance(BOT_STEP_MS)
+    await t.alarm()
+    expect(spy).not.toHaveBeenCalled()
+    expect(state(t).activeTrade).toBeNull()
+    expect(state(t).players[0].cash).toBe(1400) // the gift was accepted
   })
 })
