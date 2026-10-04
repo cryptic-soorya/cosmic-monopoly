@@ -170,6 +170,8 @@ export interface LogEntry {
   playerId: string | null
   message: string
   type: 'roll' | 'move' | 'buy' | 'rent' | 'card' | 'trade' | 'build' | 'bankrupt' | 'jail' | 'system'
+  // Set on Chance / Community Chest draws so the UI can show the card without parsing `message`
+  card?: { deck: Card['deck']; text: string }
 }
 
 // ─── Game Settings ────────────────────────────────────────────────────────────

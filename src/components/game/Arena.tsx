@@ -1,12 +1,12 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
 import type { GameAction, GameState } from '@/game/types'
 import { getLegalActions } from '@/game/actions'
 import { useGameStore } from '@/store/gameStore'
 import { CosmicButton } from '@/components/ui/CosmicButton'
-import { CosmicModal } from '@/components/ui/CosmicModal'
 import { Board2D } from './Board2D'
 import { CenterConsole } from './CenterConsole'
 import { PlayerRail } from './PlayerRail'
@@ -15,6 +15,20 @@ import { GameLog } from './GameLog'
 import { AuctionModal } from './AuctionModal'
 import { TradeModal } from './TradeModal'
 import { ErrorToast } from './ErrorToast'
+import { CardModal } from './CardModal'
+import { BankruptcyOverlay } from './BankruptcyOverlay'
+import { GameOverSummary } from './GameOverSummary'
+
+// three.js can't run on the server, so the 3D board is client-only and loads in its own chunk.
+// The loading placeholder keeps the layout from jumping while it streams in.
+const Board3D = dynamic(() => import('./board3d/Board3D'), {
+  ssr: false,
+  loading: () => (
+    <div className="mx-auto grid aspect-[5/4] w-full max-w-[calc((100vh-7rem)*1.25)] place-items-center rounded-2xl border border-[var(--cosmic-border-bright)] bg-cosmic-void">
+      <p className="animate-pulse font-display text-xs uppercase tracking-[0.4em] text-cosmic-nebula">Igniting the board…</p>
+    </div>
+  ),
+})
 
 // Online play: the viewer only ever acts as themself, and actions go to the server (which validates
 // them) instead of the local reducer. Omitted = the hot-seat test bench.
@@ -34,6 +48,8 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
   const [selected, setSelected] = useState<number | null>(null)
   const [tradeOpen, setTradeOpen] = useState(false)
   const [forcedDice, setForcedDice] = useState<[number, number] | null>(null)
+  // 3D is the main view; 2D stays as a lightweight fallback (older devices, quick reading)
+  const [view, setView] = useState<'3d' | '2d'>('3d')
 
   const current = state.players[state.currentPlayerIndex]
   // Hot-seat acts as whoever's turn it is; online only ever as the viewer
@@ -61,6 +77,19 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
           <p className="font-display text-lg font-black uppercase tracking-[0.25em] text-white">Cosmic Monopoly</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label="Board view" className="mr-1 flex overflow-hidden rounded-lg border border-[var(--cosmic-border)]">
+            {(['3d', '2d'] as const).map(v => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={view === v}
+                onClick={() => setView(v)}
+                className={`px-3 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors ${view === v ? 'bg-cosmic-nebula text-white' : 'text-slate-400 hover:text-white'}`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
           {online ? (
             <>
               <span className={`font-mono text-[10px] uppercase tracking-widest ${online.isConnected ? 'text-cosmic-plasma' : 'text-cosmic-danger'}`}>
@@ -95,15 +124,28 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
         </aside>
 
         <section className="order-1 xl:order-2">
-          <Board2D state={state} selectedSquare={inspected} onSelectSquare={setSelected}>
-            <CenterConsole
-              state={state}
-              legal={legal}
-              forcedDice={online ? undefined : forcedDice}
-              onForcedDice={online ? undefined : setForcedDice}
-              onAct={action => dispatch(actingId, action)}
-            />
-          </Board2D>
+          {view === '3d' ? (
+            <Board3D state={state} selectedSquare={inspected} onSelectSquare={setSelected}>
+              <CenterConsole
+                variant="hud"
+                state={state}
+                legal={legal}
+                forcedDice={online ? undefined : forcedDice}
+                onForcedDice={online ? undefined : setForcedDice}
+                onAct={action => dispatch(actingId, action)}
+              />
+            </Board3D>
+          ) : (
+            <Board2D state={state} selectedSquare={inspected} onSelectSquare={setSelected}>
+              <CenterConsole
+                state={state}
+                legal={legal}
+                forcedDice={online ? undefined : forcedDice}
+                onForcedDice={online ? undefined : setForcedDice}
+                onAct={action => dispatch(actingId, action)}
+              />
+            </Board2D>
+          )}
         </section>
 
         <aside className="order-3 flex flex-col gap-4 xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)]">
@@ -115,23 +157,17 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
       {state.turnPhase === 'auction' && <AuctionModal state={state} onAct={dispatch} viewerId={online?.viewerId} />}
       <TradeModal state={state} proposerId={actingId} open={tradeOpen} onClose={() => setTradeOpen(false)} onAct={dispatch} viewerId={online?.viewerId} />
 
+      <CardModal state={state} />
+
       {state.phase === 'game_over' && (
-        <CosmicModal title="Universe conquered" eyebrow="Game over">
-          <p className="mb-6 font-body text-slate-300">
-            {state.players.find(p => p.id === state.winner)?.name ?? 'Nobody'} owns the cosmos.
-          </p>
-          {online ? (
-            <CosmicButton variant="primary" className="w-full" onClick={() => router.push('/lobby')}>
-              Back to lobby
-            </CosmicButton>
-          ) : (
-            <CosmicButton variant="primary" className="w-full" onClick={reset}>
-              New game
-            </CosmicButton>
-          )}
-        </CosmicModal>
+        <GameOverSummary
+          state={state}
+          actionLabel={online ? 'Back to lobby' : 'New game'}
+          onAction={online ? () => router.push('/lobby') : reset}
+        />
       )}
 
+      <BankruptcyOverlay state={state} />
       <ErrorToast />
     </main>
   )

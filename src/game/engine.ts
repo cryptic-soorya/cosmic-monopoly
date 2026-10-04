@@ -28,8 +28,9 @@ export function addLog(
   playerId: string | null,
   message: string,
   type: LogEntry['type'],
+  card?: LogEntry['card'],
 ): GameState {
-  const entry: LogEntry = { id: genId(), timestamp: Date.now(), playerId, message, type }
+  const entry: LogEntry = { id: genId(), timestamp: Date.now(), playerId, message, type, ...(card && { card }) }
   return { ...state, log: [...state.log, entry] }
 }
 
@@ -560,12 +561,12 @@ export function handleSquareLanding(state: GameState): GameState {
 
     case 'chance': {
       const { state: s, card } = drawCard(state, 'chance')
-      return addLog(s, player.id, `${player.name} draws Chance: "${card.text}"`, 'card')
+      return addLog(s, player.id, `${player.name} draws Chance: "${card.text}"`, 'card', { deck: 'chance', text: card.text })
     }
 
     case 'community_chest': {
       const { state: s, card } = drawCard(state, 'community')
-      return addLog(s, player.id, `${player.name} draws Community Chest: "${card.text}"`, 'card')
+      return addLog(s, player.id, `${player.name} draws Community Chest: "${card.text}"`, 'card', { deck: 'community', text: card.text })
     }
 
     case 'property': {

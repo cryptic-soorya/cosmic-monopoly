@@ -18,6 +18,9 @@ interface CenterConsoleProps {
   forcedDice?: [number, number] | null
   onForcedDice?: (dice: [number, number] | null) => void
   onAct: (action: GameAction) => void
+  // 'board' fills the centre of the 2D board (default); 'hud' is a compact bar under the 3D board,
+  // which draws its own title and dice in the scene
+  variant?: 'board' | 'hud'
 }
 
 function statusLine(state: GameState): string {
@@ -47,7 +50,7 @@ function statusLine(state: GameState): string {
 
 const has = (legal: GameAction[], type: GameAction['type']) => legal.some(a => a.type === type)
 
-export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct }: CenterConsoleProps) {
+export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct, variant = 'board' }: CenterConsoleProps) {
   const [confirmBankrupt, setConfirmBankrupt] = useState(false)
   const current = state.players[state.currentPlayerIndex]
   const style = playerStyle(state.currentPlayerIndex)
@@ -59,34 +62,8 @@ export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct }:
   const canRoll = has(legal, 'ROLL_DICE')
   const canEnd = has(legal, 'END_TURN')
 
-  return (
-    <div className="flex size-full flex-col items-center justify-between gap-2 p-[3%] text-center">
-      <div className="flex w-full items-start justify-between font-mono text-[10px] uppercase tracking-[0.25em] text-slate-500">
-        <span>Turn {state.turnCount + 1}</span>
-        <span className="text-cosmic-star">Pot {fmtMoney(state.freeParking)}</span>
-      </div>
-
-      <div className="flex flex-col items-center gap-1">
-        <h1 className="bg-gradient-to-r from-cosmic-nebula via-cosmic-nova to-cosmic-ion bg-clip-text font-display text-[clamp(18px,3.2vw,40px)] font-black uppercase tracking-[0.25em] text-transparent">
-          Cosmic
-        </h1>
-        <p className="font-display text-[clamp(7px,0.8vw,11px)] uppercase tracking-[0.6em] text-slate-500">Monopoly</p>
-      </div>
-
-      <div className={cn('flex items-center gap-3 rounded-xl border bg-cosmic-deep/70 px-4 py-2 backdrop-blur', style.border)}>
-        <TokenOrb player={current} index={state.currentPlayerIndex} size="md" active />
-        <div className="text-left">
-          <p className={cn('font-display text-sm font-bold uppercase tracking-widest', style.text)}>{current.name}</p>
-          <Money value={current.cash} className="font-mono text-lg font-bold text-white" />
-        </div>
-      </div>
-
-      <Dice dice={state.dice} rollCount={rollCount} hasRolled={state.lastRoll !== null && (state.turnPhase !== 'pre_roll' || state.doublesCount > 0)} />
-
-      <p aria-live="polite" className="min-h-8 max-w-[90%] text-balance font-body text-[clamp(10px,1vw,14px)] text-slate-300">
-        {statusLine(state)}
-      </p>
-
+  // Shared by both layouts so the action logic lives in one place
+  const buttons = (
       <div className="flex flex-wrap items-center justify-center gap-2">
         {canRoll && (
           <CosmicButton variant="primary" size="lg" onClick={() => onAct({ type: 'ROLL_DICE' })}>
@@ -136,9 +113,10 @@ export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct }:
             </CosmicButton>
           ))}
       </div>
+  )
 
-      <div className="flex w-full items-end justify-between gap-2">
-        <p className="min-w-0 truncate text-left font-mono text-[10px] text-slate-500">{lastEvent?.message ?? 'Awaiting first move'}</p>
+  const diceOverride = (
+    <>
         {onForcedDice && (
         <label className="flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-slate-500">
           Dice
@@ -158,6 +136,70 @@ export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct }:
           </select>
         </label>
         )}
+    </>
+  )
+
+  if (variant === 'hud') {
+    return (
+      <div className="flex flex-col gap-3 p-3 sm:p-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <div className={cn('flex items-center gap-3 rounded-xl border bg-cosmic-deep/70 px-3 py-2', style.border)}>
+            <TokenOrb player={current} index={state.currentPlayerIndex} size="md" active />
+            <div className="text-left">
+              <p className={cn('font-display text-xs font-bold uppercase tracking-widest', style.text)}>{current.name}</p>
+              <Money value={current.cash} className="font-mono text-base font-bold text-white" />
+            </div>
+          </div>
+          <div className="min-w-48 flex-1 text-left">
+            <p className="font-mono text-[10px] uppercase tracking-[0.25em] text-slate-500">
+              Turn {state.turnCount + 1} · <span className="text-cosmic-star">Pot {fmtMoney(state.freeParking)}</span>
+              {state.lastRoll && <> · Rolled {state.lastRoll[0]} + {state.lastRoll[1]}</>}
+            </p>
+            <p aria-live="polite" className="text-balance font-body text-sm text-slate-300">{statusLine(state)}</p>
+          </div>
+          {buttons}
+        </div>
+        <div className="flex w-full items-end justify-between gap-2">
+          <p className="min-w-0 truncate text-left font-mono text-[10px] text-slate-500">{lastEvent?.message ?? 'Awaiting first move'}</p>
+          {diceOverride}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex size-full flex-col items-center justify-between gap-2 p-[3%] text-center">
+      <div className="flex w-full items-start justify-between font-mono text-[10px] uppercase tracking-[0.25em] text-slate-500">
+        <span>Turn {state.turnCount + 1}</span>
+        <span className="text-cosmic-star">Pot {fmtMoney(state.freeParking)}</span>
+      </div>
+
+      <div className="flex flex-col items-center gap-1">
+        <h1 className="bg-gradient-to-r from-cosmic-nebula via-cosmic-nova to-cosmic-ion bg-clip-text font-display text-[clamp(18px,3.2vw,40px)] font-black uppercase tracking-[0.25em] text-transparent">
+          Cosmic
+        </h1>
+        <p className="font-display text-[clamp(7px,0.8vw,11px)] uppercase tracking-[0.6em] text-slate-500">Monopoly</p>
+      </div>
+
+      <div className={cn('flex items-center gap-3 rounded-xl border bg-cosmic-deep/70 px-4 py-2 backdrop-blur', style.border)}>
+        <TokenOrb player={current} index={state.currentPlayerIndex} size="md" active />
+        <div className="text-left">
+          <p className={cn('font-display text-sm font-bold uppercase tracking-widest', style.text)}>{current.name}</p>
+          <Money value={current.cash} className="font-mono text-lg font-bold text-white" />
+        </div>
+      </div>
+
+      <Dice dice={state.dice} rollCount={rollCount} hasRolled={state.lastRoll !== null && (state.turnPhase !== 'pre_roll' || state.doublesCount > 0)} />
+
+      <p aria-live="polite" className="min-h-8 max-w-[90%] text-balance font-body text-[clamp(10px,1vw,14px)] text-slate-300">
+        {statusLine(state)}
+      </p>
+
+      {buttons}
+
+      <div className="flex w-full items-end justify-between gap-2">
+        <p className="min-w-0 truncate text-left font-mono text-[10px] text-slate-500">{lastEvent?.message ?? 'Awaiting first move'}</p>
+        {diceOverride}
       </div>
     </div>
   )

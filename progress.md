@@ -12,7 +12,7 @@ Work is committed (WIP + cleanup commits). **Phase 1.5 (turn state machine + `ap
 | Check | Result |
 |---|---|
 | `npm run type-check` | ✅ pass |
-| `npm test` | ✅ 249/249 (engine, actions, Phase 1.6 rules, chaos, simulation; no server/store/hook tests yet) |
+| `npm test` | ✅ 355/355 (engine, actions, rules, chaos, simulation, lobby, server, bots, ai-move route, 3D board layout) |
 | `npm run lint` | ✅ clean (fixed 2026-10-04) |
 | `npm run test:bots` | ❌ "no tests found" (no `src/game/bot/` yet) |
 | Partykit dev server run end-to-end | ⚠️ not verified in this audit |
@@ -28,8 +28,8 @@ Work is committed (WIP + cleanup commits). **Phase 1.5 (turn state machine + `ap
 | 1.5 Reducer | turn state machine, `applyAction`, `getLegalActions` | ✅ done 2026-10-04 (fixes B1–B4, B7). Server now dispatches via `applyAction` |
 | 2 Partykit | server, `usePartykit`, store | 🟡 prototype — blockers below |
 | 3 Bots | easy/medium/hard, `/api/ai-move` | ⬜ not started (`maybeRunBotTurn` is a stub, `party/server.ts:174`) |
-| 4 3D board | Board3D, tokens, dice | ⬜ not started |
-| 5 Game UI | panels, modals, log | ⬜ not started |
+| 4 3D board | Board3D, tokens, dice | ✅ done 2026-10-04 (`src/components/game/board3d/`, 3D/2D toggle in Arena) |
+| 5 Game UI | panels, modals, log | 🟡 CardModal, BankruptcyOverlay, GameOverSummary added; trade/auction polish + mobile open |
 | 6 Lobby | create/join/start | ⬜ not started (server has no START_GAME or bot-slot message) |
 | 7 Landing | Hero, scroll, features | ⬜ placeholder page only |
 | 8–9 | polish, deploy | ⬜ |
@@ -145,3 +145,8 @@ Verified = reproduced against the real `GameRoom` class with a throwaway probe t
 - 2026-10-04 — Online vertical slice: `/lobby`, `/game/[roomId]`, `OnlineGame`/`LobbyScreen`/`JoinForm`/`RoomPicker`, `Arena` takes an optional `online` session (viewer-only actions), `ROOM_EMPTY` message + `hasSynced` store flag, shared `Chip`/`ErrorToast`.
 - 2026-10-04 — Phase 2 items 4–6 + game-start fixes: storage persistence, alarm scheduler (24h TTL, auction expiry, lobby grace, takeover), `autopilot.ts`, paced bot steps; 311 tests. Verified on a real `partykit dev` (human + bot turn cycle, reconnect).
 - 2026-10-04 — Phase 3: `src/game/bot/` (easy/medium/hard policies + shared turn loop, replaces `autopilot.ts`), `/api/ai-move` Gemini proxy, Hard-bot trade advisor wired into the Partykit server; 340 tests. Live Gemini call untested (no key).
+- 2026-10-04 — Phase 4 done: `src/components/game/board3d/` — `Board3D` (R3F canvas, same props as `Board2D`, lazy-loaded with `ssr:false` + loading state), `BoardSquare` (CanvasTexture labels, glowing colour bands, owner outline + "colour floods in" flash, crystal houses/hotels that grow in, mortgaged dimming, click-to-inspect), `Token3D` (glowing orb + point light, GSAP square-by-square hop path, jump arc for jail/card moves, afterimage trail, bankruptcy implode), `Dice3D` (GSAP tumble that lands on the server's faces — no physics), `BoardCenter` (slab, spiral nebula particles, title), `CameraRig` (OrbitControls + follow mode: orbit to active player, zoom on buy decision, pull-back/shake on roll, reset). Pure geometry in `layout.ts` with 15 tests (incl. "every 3D square matches the 2D grid cell"). Colours come from `cosmic-tokens.css` at runtime (`palette.ts`, `PLAYER_COLOR_VARS` in theme.ts). Respects `prefers-reduced-motion`. `CenterConsole` gained `variant="hud"` (compact bar under the 3D board; button logic shared). Arena has a 3D/2D toggle (2D = fallback). Verified in a real browser on `/debug`: start, roll, hop, chaos midgame, tile click → Inspector, 2D↔3D switch, zero console errors.
+  - Deviations from plan: no `@react-three/postprocessing` (v3 needs fiber ≥9.7, we're on 9.6) → glow via additive sprites + emissive; drei `<Trail>` replaced by an own trail (drei's starts at the origin and streaks across the board); files live in `board3d/` instead of flat in `game/`. `@react-three/rapier` is still in package.json but unused — safe to remove.
+  - Not done (Phase 5/8 polish): rent coin arcs, card-flip animation, particle bursts, GLTF token models, mobile perf pass.
+- 2026-10-04 — Phase 5 (part 1): `LogEntry.card` (structured deck/text), `useUnseenLogEvent` hook, `CardModal`, `BankruptcyOverlay`, `GameOverSummary` + `game/ranking.ts` (4 tests; 359 total), log lines coloured per player. Typecheck/lint/tests green; not visually verified in a browser yet.
+- 2026-10-04 — Phase 5 (part 1) verified in a real browser on `/debug` (headless Chrome): card modal (Chance + Community Chest), bankruptcy overlay (auto-dismiss, plays above game-over), ranked summary; zero console errors. **Found + fixed an app-wide bug:** unlayered `* { padding:0; margin:0 }` in `globals.css` overrode every Tailwind 4 padding/margin utility (utilities live in `@layer`, unlayered CSS always wins) — all panels were flush against their borders. Removed it (preflight already resets).

@@ -41,6 +41,11 @@ export const PLAYER_STYLES: PlayerStyle[] = [
 
 export const playerStyle = (index: number): PlayerStyle => PLAYER_STYLES[index % PLAYER_STYLES.length]
 
+// Same order as PLAYER_STYLES — the 3D board reads these CSS variables to colour tokens and owned tiles.
+export const PLAYER_COLOR_VARS = [
+  '--cosmic-nebula', '--cosmic-star', '--cosmic-nova', '--cosmic-ion', '--cosmic-plasma', '--cosmic-danger',
+] as const
+
 export const TOKEN_GLYPH: Record<TokenType, string> = {
   ship: '▲', planet: '●', rocket: '◆', satellite: '■', comet: '✦',
 }

@@ -56,11 +56,8 @@
   50% { transform: translateY(-6px); }
 }
 
-* {
-  box-sizing: border-box;
-  padding: 0;
-  margin: 0;
-}
+/* No padding/margin reset here: Tailwind's preflight already does it inside @layer base, and an
+   unlayered universal reset would beat every layered padding and margin utility in the app. */
 
 html,
 body {

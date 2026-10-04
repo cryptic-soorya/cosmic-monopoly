@@ -351,6 +351,9 @@ Reply ACCEPT or REJECT. One sentence reason.`
 ---
 
 ## Phase 4 — 3D Board (Three.js / R3F)
+
+> ✅ **DONE (2026-10-04)** — see progress.md changelog. Lives in `src/components/game/board3d/`;
+> Arena toggles 3D (default) / 2D. Glow is sprites + emissive (no post-processing dependency).
 **Goal:** Stunning 3D Monopoly board with cosmic theme.
 
 ### Files to create
@@ -415,6 +418,11 @@ function getSquarePosition(index: number): [x: number, y: number, z: number] {
 
 ## Phase 5 — Game UI Layer
 **Goal:** Full in-game HUD and modals over the 3D board.
+
+> 🟡 **IN PROGRESS (2026-10-04)** — PlayerRail, TradeModal, AuctionModal, GameLog, Inspector, CenterConsole already existed from the vertical slice.
+> New: `CardModal` (flip + 3.2s auto-dismiss/tap), `BankruptcyOverlay` (orb implodes → particle burst), `GameOverSummary` (ranked standings via `src/game/ranking.ts`), per-player colour on every log line.
+> Both overlays are driven by `useUnseenLogEvent` (derived from the synced log — no effect, no new message type); `LogEntry.card` carries structured deck/text.
+> Not yet clicked through in a browser. Still open: Framer Motion open/close on Trade/Auction, auction 30s timer bar, TradeModal drag-and-drop + cash sliders, mobile layout.
 
 ### Components to build
 
