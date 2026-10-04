@@ -49,6 +49,11 @@ export default function Board3D({ state, selectedSquare, onSelectSquare, childre
   const reducedMotion = useReducedMotion()
   const [follow, setFollow] = useState(true)
   const [resetKey, setResetKey] = useState(0)
+  const [contextLost, setContextLost] = useState(false)
+
+  // A lost GPU context can't be drawn into. Throwing while rendering hands over to Arena's error boundary,
+  // which keeps the game going on the 2D board.
+  if (contextLost) throw new Error('WebGL context lost')
 
   const current = state.players[state.currentPlayerIndex]
   const rollCount = state.log.filter(l => l.type === 'roll').length // same signal the 2D dice use
@@ -72,6 +77,12 @@ export default function Board3D({ state, selectedSquare, onSelectSquare, childre
           camera={{ position: START.toArray(), fov: 40, near: 0.1, far: 200 }}
           dpr={[1, 2]} // crisp on Retina, but capped so 4K screens don't melt the GPU
           gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping }}
+          onCreated={({ gl }) => {
+            gl.domElement.addEventListener('webglcontextlost', event => {
+              event.preventDefault()
+              setContextLost(true)
+            })
+          }}
           onPointerMissed={() => onSelectSquare(current.position)} // click empty space → back to "current square"
         >
           <color attach="background" args={[palette.void]} />

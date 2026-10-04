@@ -20,6 +20,7 @@ import { CardModal } from './CardModal'
 import { BankruptcyOverlay } from './BankruptcyOverlay'
 import { EventToasts } from './EventToasts'
 import { RotateHint } from './RotateHint'
+import { SoundToggle, useSoundEffects } from './SoundEffects'
 import { TransactionBurst } from './TransactionBurst'
 import { GameOverSummary } from './GameOverSummary'
 
@@ -58,6 +59,8 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
   const [forcedDice, setForcedDice] = useState<[number, number] | null>(null)
   // 3D is the main view; 2D stays as a lightweight fallback (older devices, quick reading)
   const [view, setView] = useState<'3d' | '2d'>('3d')
+
+  useSoundEffects(state)
 
   const current = state.players[state.currentPlayerIndex]
   // Hot-seat acts as whoever's turn it is; online only ever as the viewer
@@ -110,6 +113,7 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
               </button>
             ))}
           </div>
+          <SoundToggle />
           {online ? (
             <>
               <span className={`font-mono text-[10px] uppercase tracking-widest ${online.isConnected ? 'text-cosmic-plasma' : 'text-cosmic-danger'}`}>

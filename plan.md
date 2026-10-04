@@ -571,19 +571,19 @@ Card 3: "Real-time Play" — icon of two connected planets
 **Goal:** Production-ready. No rough edges.
 
 ### Visual polish
-- [ ] Particle effects on all major events (property buy, rent, bankruptcy)
-- [ ] Sound effects (optional toggle): dice roll, coin drop, card flip
-- [ ] Mobile responsive game layout (landscape mode recommended prompt)
+- [x] Particle effects on all major events (property buy, rent, bankruptcy)
+- [x] Sound effects (optional toggle): dice roll, coin drop, card flip
+- [x] Mobile responsive game layout (landscape mode recommended prompt)
 - [ ] Loading screen with animated logo while board assets load
-- [ ] Error states: connection lost, bot timeout, etc.
-- [ ] Toast notifications for all game events
+- [x] Error states: connection lost, bot timeout, etc.
+- [x] Toast notifications for all game events
 
 ### Game polish  
-- [ ] Undo last action (host only, within 5 seconds)
-- [ ] Pause/resume for break
-- [ ] Reconnect to game if tab refreshes
-- [ ] Spectator mode (join after game starts, view-only)
-- [ ] End game summary screen (ranking, stats, best moments)
+- [x] Undo last action (host only, within 5 seconds)
+- [x] Pause/resume for break
+- [x] Reconnect to game if tab refreshes
+- [x] Spectator mode (join after game starts, view-only)
+- [x] End game summary screen (ranking, stats, best moments)
 
 ### Testing checklist
 - [ ] Full game playable: 2 humans, no bots
