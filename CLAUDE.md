@@ -3,7 +3,7 @@
 ## Project Identity
 **Name:** Cosmic Monopoly  
 **Stack:** Next.js 14 (App Router) + TypeScript + Three.js/R3F + GSAP + Lenis + Partykit + Zustand + Gemini Flash  
-**Host:** Vercel (frontend) + Partykit (multiplayer server)  
+**Host:** Vercel (frontend) + Cloudflare Workers/Durable Objects via PartyServer (multiplayer server; hosted Partykit shut down Oct 2026)  
 **Theme:** Deep space — black holes, nebulae, planets, star fields. Dark luxury aesthetic.
 
 ---
@@ -92,7 +92,7 @@ cosmic-monopoly/
 ├── CLAUDE.md                   # This file
 ├── plan.md                     # Build phases
 ├── .env.example
-└── partykit.json
+└── wrangler.jsonc          # Cloudflare config (entry: party/worker.ts)
 ```
 
 ---
@@ -295,7 +295,7 @@ NEXT_PUBLIC_PARTYKIT_HOST=
 ```bash
 # Development
 npm run dev              # Next.js dev server (port 3000)
-npx partykit dev         # Partykit dev server (port 1999)
+npx wrangler dev --port 1999   # Game server (port 1999)
 
 # Type checking
 npm run type-check       # tsc --noEmit
@@ -306,7 +306,7 @@ npm run test:bots        # Bot logic tests specifically
 
 # Build
 npm run build            # Next.js production build
-npx partykit deploy      # Deploy Partykit server
+npx wrangler deploy      # Deploy game server to Cloudflare
 
 # Deployment
 vercel --prod            # Deploy to Vercel
@@ -318,7 +318,7 @@ vercel --prod            # Deploy to Vercel
 
 - Set all env vars in Vercel dashboard
 - `NEXT_PUBLIC_PARTYKIT_HOST` must point to deployed Partykit URL
-- Partykit deploys separately: `npx partykit deploy`
+- The game server deploys separately: `npx wrangler deploy` (set secrets with `npx wrangler secret put APP_URL` / `PARTYKIT_SECRET`)
 - No serverless function timeout issues — Partykit handles persistent connections
 - Edge runtime not needed — use Node.js runtime for API routes
 

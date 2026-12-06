@@ -1,4 +1,3 @@
-import type * as Party from 'partykit/server'
 import type { ClientMessage, ServerMessage, GameState, GameAction } from '../src/game/types'
 import { applyAction, expireTrade } from '../src/game/actions'
 import { chooseBotMove } from '../src/game/bot'
@@ -15,6 +14,28 @@ import {
   setConnected,
   type LobbyResult,
 } from '../src/game/lobby'
+
+/** The slice of a connection the game logic uses. PartyServer's Connection satisfies it. */
+export interface Conn {
+  readonly id: string
+  send(data: string): void
+}
+
+/** The slice of a room the game logic uses. `Main` in party/worker.ts adapts PartyServer to it. */
+export interface RoomHost {
+  readonly id: string
+  readonly env: Record<string, string | undefined>
+  readonly storage: {
+    get<T>(key: string): Promise<T | undefined>
+    put(entries: Record<string, unknown>): Promise<void>
+    deleteAll(): Promise<void>
+    getAlarm(): Promise<number | null>
+    setAlarm(at: number): Promise<void>
+    deleteAlarm(): Promise<void>
+  }
+  broadcast(data: string): void
+  getConnections(): Iterable<Conn>
+}
 
 const MAX_CHAT_LENGTH = 500
 
@@ -37,7 +58,7 @@ const PERSISTED_LOG_ENTRIES = 100
 // bot policies in src/game/bot/. This file only wires messages, storage and timers.
 // Identity: the PartySocket connection id *is* the playerId. The client persists it in sessionStorage
 // (per tab, so two tabs are two players) and passes it as the socket `id`, so a refresh or reconnect resumes the same seat.
-export default class GameRoom implements Party.Server {
+export default class GameRoom {
   gameState: GameState | null = null
   // When each currently-disconnected human dropped (ms epoch); drives the grace periods
   offline: Record<string, number> = {}
@@ -55,7 +76,7 @@ export default class GameRoom implements Party.Server {
   // Serialises storage writes + alarm scheduling so they land in order; tests await flush()
   private pending: Promise<void> = Promise.resolve()
 
-  constructor(readonly room: Party.Room) {}
+  constructor(readonly room: RoomHost) {}
 
   async onStart() {
     const stored = await this.room.storage.get<GameState>('state')
@@ -78,7 +99,7 @@ export default class GameRoom implements Party.Server {
     await this.schedule()
   }
 
-  onConnect(conn: Party.Connection) {
+  onConnect(conn: Conn) {
     // Reconnect: a known playerId reclaims its seat without needing to JOIN again
     if (this.gameState?.players.some(p => p.id === conn.id)) {
       this.markConnected(conn.id)
@@ -89,7 +110,7 @@ export default class GameRoom implements Party.Server {
     }
   }
 
-  onClose(conn: Party.Connection) {
+  onClose(conn: Conn) {
     const state = this.gameState
     if (!state || !state.players.some(p => p.id === conn.id)) return
     // The same player may have another tab open under the same id
@@ -103,7 +124,7 @@ export default class GameRoom implements Party.Server {
     this.commit()
   }
 
-  onMessage(message: string, sender: Party.Connection) {
+  onMessage(message: string, sender: Conn) {
     let msg: ClientMessage
     try {
       msg = JSON.parse(message)
@@ -174,7 +195,7 @@ export default class GameRoom implements Party.Server {
 
   // ─── Message handlers ────────────────────────────────────────────────────────
 
-  private applyLobby(result: LobbyResult, sender: Party.Connection) {
+  private applyLobby(result: LobbyResult, sender: Conn) {
     if (!result.ok) {
       this.send(sender, { type: 'ERROR', message: result.error })
       return
@@ -185,7 +206,7 @@ export default class GameRoom implements Party.Server {
     this.commit()
   }
 
-  private applyHostControl(result: PauseResult, sender: Party.Connection) {
+  private applyHostControl(result: PauseResult, sender: Conn) {
     if (!result.ok) {
       this.send(sender, { type: 'ERROR', message: result.error })
       return
@@ -196,7 +217,7 @@ export default class GameRoom implements Party.Server {
     this.commit()
   }
 
-  private handleUndo(sender: Party.Connection) {
+  private handleUndo(sender: Conn) {
     if (!this.gameState || !this.undoSnapshot) {
       this.send(sender, { type: 'ERROR', message: 'Nothing to undo' })
       return
@@ -212,13 +233,13 @@ export default class GameRoom implements Party.Server {
     this.commit()
   }
 
-  private handleChat(message: string, sender: Party.Connection) {
+  private handleChat(message: string, sender: Conn) {
     if (!this.gameState?.players.some(p => p.id === sender.id)) return
     const text = String(message).trim().slice(0, MAX_CHAT_LENGTH)
     if (text) this.broadcast({ type: 'CHAT', playerId: sender.id, message: text })
   }
 
-  private handleAction(action: GameAction, sender: Party.Connection) {
+  private handleAction(action: GameAction, sender: Conn) {
     if (!this.gameState) {
       this.send(sender, { type: 'ERROR', message: 'Game has not started' })
       return
@@ -337,7 +358,7 @@ export default class GameRoom implements Party.Server {
 
   private getAdvisor(): TradeAdvisor | null {
     if (this.advisor === undefined) {
-      const { APP_URL, PARTYKIT_SECRET } = this.room.env as Record<string, string | undefined>
+      const { APP_URL, PARTYKIT_SECRET } = this.room.env
       this.advisor = APP_URL && PARTYKIT_SECRET
         ? createTradeAdvisor({ endpoint: `${APP_URL.replace(/\/$/, '')}/api/ai-move`, secret: PARTYKIT_SECRET, now: () => this.clock() })
         : null
@@ -432,11 +453,11 @@ export default class GameRoom implements Party.Server {
     return !this.room.getConnections()[Symbol.iterator]().next().done
   }
 
-  private hasConnection(playerId: string, except?: Party.Connection): boolean {
+  private hasConnection(playerId: string, except?: Conn): boolean {
     return [...this.room.getConnections()].some(c => c !== except && c.id === playerId)
   }
 
-  private sendState(conn: Party.Connection) {
+  private sendState(conn: Conn) {
     this.send(conn, this.gameState ? { type: 'GAME_STATE', state: this.gameState } : { type: 'ROOM_EMPTY' })
   }
 
@@ -445,7 +466,7 @@ export default class GameRoom implements Party.Server {
     if (this.gameState) this.broadcast({ type: 'GAME_STATE', state: this.gameState })
   }
 
-  private send(conn: Party.Connection, msg: ServerMessage) {
+  private send(conn: Conn, msg: ServerMessage) {
     conn.send(JSON.stringify(msg))
   }
 

@@ -1,4 +1,4 @@
-import type * as Party from 'partykit/server'
+import type { Conn, RoomHost } from './server'
 import GameRoom, { BOT_STEP_MS, LOBBY_GRACE_MS, ROOM_TTL_MS, TAKEOVER_GRACE_MS } from './server'
 import { startAuction } from '../src/game/engine'
 import type { ClientMessage, GameState, ServerMessage } from '../src/game/types'
@@ -34,24 +34,24 @@ class MockRoom {
 
 function setup(existing?: MockRoom) {
   const room = existing ?? new MockRoom()
-  const server = new GameRoom(room as unknown as Party.Room)
+  const server = new GameRoom(room as unknown as RoomHost)
   let now = Date.now()
   server.clock = () => now
   const advance = (ms: number) => { now += ms }
-  // Fires the room's alarm the way Partykit would, then waits for the writes it queued
+  // Fires the room's alarm the way the Durable Object runtime would, then waits for the writes it queued
   const alarm = async () => { await server.onAlarm(); await server.flush() }
   const connect = (id: string) => {
     const conn = new MockConnection(id, room)
     room.conns.add(conn)
-    server.onConnect(conn as unknown as Party.Connection)
+    server.onConnect(conn as unknown as Conn)
     return conn
   }
   const disconnect = (conn: MockConnection) => {
     room.conns.delete(conn)
-    server.onClose(conn as unknown as Party.Connection)
+    server.onClose(conn as unknown as Conn)
   }
   const send = (conn: MockConnection, msg: ClientMessage) =>
-    server.onMessage(JSON.stringify(msg), conn as unknown as Party.Connection)
+    server.onMessage(JSON.stringify(msg), conn as unknown as Conn)
   return { server, room, connect, disconnect, send, advance, alarm, flush: () => server.flush() }
 }
 
@@ -109,9 +109,9 @@ describe('GameRoom lobby', () => {
   it('malformed or unknown messages produce an ERROR instead of crashing', () => {
     const t = setup()
     const a = t.connect('alice')
-    t.server.onMessage('not json', a as unknown as Party.Connection)
+    t.server.onMessage('not json', a as unknown as Conn)
     expect(a.last('ERROR')!.message).toMatch(/malformed/i)
-    t.server.onMessage(JSON.stringify({ type: 'DROP_TABLES' }), a as unknown as Party.Connection)
+    t.server.onMessage(JSON.stringify({ type: 'DROP_TABLES' }), a as unknown as Conn)
     expect(a.last('ERROR')!.message).toMatch(/unknown/i)
   })
 
