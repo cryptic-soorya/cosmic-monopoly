@@ -16,6 +16,7 @@ interface BoardSquareProps {
   ownerIndex: number
   selected: boolean
   pot?: number
+  rent?: number
   palette: CosmicPalette
   fontsReady: boolean
   onSelect: (index: number) => void
@@ -31,7 +32,7 @@ const GAP = 0.035 // gap between tiles so the board reads as separate squares
  * Everything animated here is presentational: we lerp toward targets derived from props each
  * frame, so a new GameState can arrive at any time and the tile just eases into it.
  */
-function BoardSquareBase({ square, asset, ownerIndex, selected, pot, palette, fontsReady, onSelect }: BoardSquareProps) {
+function BoardSquareBase({ square, asset, ownerIndex, selected, pot, rent, palette, fontsReady, onSelect }: BoardSquareProps) {
   const pose = useMemo(() => squarePose(square.index), [square.index])
   const isProperty = !!asset && 'colorGroup' in asset
   const mortgaged = asset?.isMortgaged ?? false
@@ -43,11 +44,11 @@ function BoardSquareBase({ square, asset, ownerIndex, selected, pot, palette, fo
 
   // ── Label texture (rebuilt only when what it shows changes) ──────────────────
   const texture = useMemo(
-    () => makeTileTexture({ square, price: asset?.price, pot, bandFraction: isProperty ? BAND : 0 }, pose.width, pose.depth, palette),
+    () => makeTileTexture({ square, price: asset?.price, rent, pot, bandFraction: isProperty ? BAND : 0 }, pose.width, pose.depth, palette),
     // fontsReady isn't read inside, but it must re-run the draw once web fonts finish loading,
     // otherwise the first draw uses fallback fonts
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [square, asset?.price, pot, isProperty, pose.width, pose.depth, palette, fontsReady],
+    [square, asset?.price, rent, pot, isProperty, pose.width, pose.depth, palette, fontsReady],
   )
   useEffect(() => () => texture.dispose(), [texture]) // free GPU memory when replaced
 

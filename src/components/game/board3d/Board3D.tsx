@@ -6,7 +6,7 @@ import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
 import type { GameState } from '@/game/types'
 import { SQUARES } from '@/game/board-data'
-import { getPendingPurchase, getAsset } from '@/game/engine'
+import { getPendingPurchase, getAsset, getRentNow } from '@/game/engine'
 import { CosmicButton } from '@/components/ui/CosmicButton'
 import { assetAt, playerIndexOf } from '../theme'
 import { BoardSquare } from './BoardSquare'
@@ -106,6 +106,7 @@ export default function Board3D({ state, selectedSquare, onSelectSquare, childre
                 ownerIndex={playerIndexOf(state, asset?.ownerId ?? null)}
                 selected={selectedSquare === square.index}
                 pot={square.type === 'free_parking' ? state.freeParking : undefined}
+                rent={square.propertyId ? getRentNow(state, square.propertyId) ?? undefined : undefined}
                 palette={palette}
                 fontsReady={fontsReady}
                 onSelect={onSelectSquare}

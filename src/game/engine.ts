@@ -110,6 +110,18 @@ function calculateUtilityRent(state: GameState, utility: Utility, diceTotal: num
   return diceTotal * (count === 2 ? 10 : 4)
 }
 
+/**
+ * Rent a visitor would owe right now for an owned asset (houses, monopoly doubling and railroad
+ * count included). Null when nothing is owed or it depends on the dice (utilities).
+ */
+export function getRentNow(state: GameState, id: string): number | null {
+  const prop = state.properties[id]
+  if (prop) return prop.ownerId && !prop.isMortgaged ? calculatePropertyRent(state, prop) : null
+  const rail = state.railroads[id]
+  if (rail) return rail.ownerId && !rail.isMortgaged ? calculateRailroadRent(state, rail) : null
+  return null
+}
+
 function transferFunds(
   state: GameState,
   fromId: string,

@@ -2,6 +2,7 @@
 
 import type { GameAction, GameState } from '@/game/types'
 import { SQUARES } from '@/game/board-data'
+import { getRentNow } from '@/game/engine'
 import { CosmicButton } from '@/components/ui/CosmicButton'
 import { cn } from '@/lib/cn'
 import { GROUP_BG, GROUP_LABEL, assetAt, fmtMoney, playerIndexOf, playerStyle } from './theme'
@@ -27,6 +28,7 @@ export function Inspector({ state, squareIndex, legal, onAct }: InspectorProps) 
     !!squareId && legal.some(a => 'squareId' in a && a.type === type && a.squareId === squareId)
 
   const property = asset && 'colorGroup' in asset ? asset : null
+  const rentNow = squareId ? getRentNow(state, squareId) : null
   const level = property ? (property.hasHotel ? 5 : property.houses) : -1
 
   return (
@@ -49,6 +51,12 @@ export function Inspector({ state, squareIndex, legal, onAct }: InspectorProps) 
                 <>
                   <dt className="text-slate-500">Build cost</dt>
                   <dd className="text-right text-cosmic-plasma">{fmtMoney(property.houseCost)}</dd>
+                </>
+              )}
+              {rentNow != null && (
+                <>
+                  <dt className="font-bold text-cosmic-danger">Rent now</dt>
+                  <dd className="text-right font-bold text-cosmic-danger">{fmtMoney(rentNow)}</dd>
                 </>
               )}
               <dt className="text-slate-500">Owner</dt>

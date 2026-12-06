@@ -25,6 +25,8 @@ const GLYPH: Partial<Record<Square['type'], { glyph: string; color: Exclude<keyo
 export interface TileLabel {
   square: Square
   price?: number
+  /** current rent owed by visitors; replaces the price on owned tiles */
+  rent?: number
   pot?: number
   /** fraction of the tile depth taken by the colour band (drawn as 3D geometry, so we leave it empty) */
   bandFraction: number
@@ -88,7 +90,13 @@ export function makeTileTexture(label: TileLabel, width: number, depth: number, 
     y += nameSize * 1.18
   }
 
-  if (label.price !== undefined) {
+  if (label.rent !== undefined) {
+    const rentSize = w * 0.13
+    ctx.font = `700 ${rentSize}px ${palette.fonts.mono}, ui-monospace, monospace`
+    ctx.fillStyle = palette.css.danger
+    ctx.textBaseline = 'bottom'
+    ctx.fillText(`RENT ${fmtMoney(label.rent)}`, w / 2, h - h * 0.06)
+  } else if (label.price !== undefined) {
     const priceSize = w * 0.13
     ctx.font = `700 ${priceSize}px ${palette.fonts.mono}, ui-monospace, monospace`
     ctx.fillStyle = palette.css.star

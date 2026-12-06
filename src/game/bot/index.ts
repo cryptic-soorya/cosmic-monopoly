@@ -10,6 +10,8 @@ import { easyPolicy } from './easy'
 import { mediumPolicy } from './medium'
 import { hardPolicy } from './hard'
 
+const BID_STEP_FRACTION = 0.1
+
 export interface BotMove {
   playerId: string
   action: GameAction
@@ -115,8 +117,12 @@ function chooseAuctionMove(state: GameState, isControlled: (playerId: string) =>
     const legal = getLegalActions(state, id)
     const bid = legal.find(a => a.type === 'PLACE_BID')
     const limit = policyFor(player).maxBid(state, player, auction.squareId)
-    if (bid?.type === 'PLACE_BID' && bid.amount <= limit && player.cash - bid.amount >= BID_CASH_BUFFER) {
-      return { playerId: id, action: bid }
+    if (bid?.type === 'PLACE_BID') {
+      // Raise by ~10% of the bot's ceiling rather than $1, so an auction between bots ends in a few
+      // rounds instead of a 30s crawl; never past the ceiling or into the cash reserve
+      const step = Math.max(1, Math.round(limit * BID_STEP_FRACTION))
+      const amount = Math.min(bid.amount - 1 + step, limit, player.cash - BID_CASH_BUFFER)
+      if (amount >= bid.amount) return { playerId: id, action: { type: 'PLACE_BID', amount } }
     }
     const pass = legal.find(a => a.type === 'PASS_AUCTION')
     if (pass) return { playerId: id, action: pass }

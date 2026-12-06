@@ -75,6 +75,11 @@ export function CenterConsole({ state, legal, forcedDice, onForcedDice, onAct, v
             Acquire · {fmtMoney(pendingAsset.price)}
           </CosmicButton>
         )}
+        {has(legal, 'DECLINE_PROPERTY') && !has(legal, 'BUY_PROPERTY') && pending && pendingAsset && (
+          <CosmicButton variant="star" size="lg" disabled title="Not enough cash">
+            Need {fmtMoney(Math.max(0, pendingAsset.price - current.cash))} more
+          </CosmicButton>
+        )}
         {has(legal, 'DECLINE_PROPERTY') && (
           <CosmicButton variant="ghost" onClick={() => onAct({ type: 'DECLINE_PROPERTY' })}>
             {state.settings.auctionEnabled ? 'Decline → auction' : 'Decline'}

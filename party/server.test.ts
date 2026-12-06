@@ -249,8 +249,10 @@ describe('GameRoom host controls', () => {
   it('host can undo a human action inside the window, but not afterwards', () => {
     const t = started()
     const before = state(t).turnPhase
+    const logBefore = state(t).log.length
     t.send(t.a, { type: 'ACTION', action: { type: 'ROLL_DICE' } })
-    expect(state(t).turnPhase).not.toBe(before)
+    // Not turnPhase: a doubles roll legitimately leaves the phase at pre_roll
+    expect(state(t).log.length).toBeGreaterThan(logBefore)
     t.send(t.b, { type: 'UNDO' })
     expect(t.b.last('ERROR')!.message).toMatch(/host/i)
     t.send(t.a, { type: 'UNDO' })

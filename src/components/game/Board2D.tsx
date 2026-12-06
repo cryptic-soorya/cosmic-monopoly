@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react'
 import type { GameState } from '@/game/types'
+import { getRentNow } from '@/game/engine'
 import { SQUARES } from '@/game/board-data'
 import { assetAt, playerIndexOf } from './theme'
 import { SquareTile, type Occupant } from './SquareTile'
@@ -37,6 +38,7 @@ export function Board2D({ state, selectedSquare, onSelectSquare, children }: Boa
               ownerIndex={playerIndexOf(state, asset?.ownerId ?? null)}
               occupants={occupantsBySquare.get(square.index) ?? []}
               currentId={currentId}
+              rent={square.propertyId ? getRentNow(state, square.propertyId) : null}
               selected={selectedSquare === square.index}
               potValue={square.type === 'free_parking' ? state.freeParking : undefined}
               onSelect={onSelectSquare}

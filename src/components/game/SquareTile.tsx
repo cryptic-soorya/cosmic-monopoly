@@ -17,6 +17,8 @@ interface SquareTileProps {
   ownerIndex: number
   occupants: Occupant[]
   currentId: string | null
+  /** current rent on an owned, unmortgaged tile; replaces the price */
+  rent?: number | null
   selected: boolean
   potValue?: number
   onSelect: (squareIndex: number) => void
@@ -43,7 +45,7 @@ const SIDE_LAYOUT: Record<string, string> = {
   corner: 'flex-col',
 }
 
-function SquareTileBase({ square, asset, ownerIndex, occupants, currentId, selected, potValue, onSelect }: SquareTileProps) {
+function SquareTileBase({ square, asset, ownerIndex, occupants, currentId, rent, selected, potValue, onSelect }: SquareTileProps) {
   const side = squareSide(square.index)
   const { row, col } = squareToGrid(square.index)
   const isProperty = asset && 'colorGroup' in asset
@@ -88,7 +90,11 @@ function SquareTileBase({ square, asset, ownerIndex, occupants, currentId, selec
         <span className="font-body text-[clamp(5.5px,0.62vw,9px)] font-semibold uppercase leading-[1.1] tracking-wide text-slate-200">
           {square.type === 'free_parking' && potValue ? `Pot ${fmtMoney(potValue)}` : square.name}
         </span>
-        {asset && <span className="font-mono text-[clamp(5.5px,0.62vw,9px)] text-cosmic-star">{fmtMoney(asset.price)}</span>}
+        {asset && (rent != null ? (
+          <span className="font-mono text-[clamp(5.5px,0.62vw,9px)] font-bold text-cosmic-danger">Rent {fmtMoney(rent)}</span>
+        ) : (
+          <span className="font-mono text-[clamp(5.5px,0.62vw,9px)] text-cosmic-star">{fmtMoney(asset.price)}</span>
+        ))}
         {asset?.isMortgaged && <span className="font-mono text-[6px] uppercase text-cosmic-danger">mortgaged</span>}
 
         {occupants.length > 0 && (
