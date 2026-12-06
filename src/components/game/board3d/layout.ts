@@ -126,3 +126,15 @@ export function shortestAngle(from: number, to: number): number {
   const d = ((to - from + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI
   return from + d
 }
+
+/** How long the dice tumble before they settle. Tokens wait this long before they start walking. */
+export const DICE_SETTLE = 1.5
+
+/**
+ * Camera azimuth that looks at a world point from outside the ring (0 = camera on +z).
+ * Unlike azimuthForSquare it varies continuously, so following a walking token turns the camera
+ * smoothly round corners instead of snapping between the four sides.
+ */
+export function azimuthForPoint(x: number, z: number): number {
+  return Math.atan2(x, z)
+}

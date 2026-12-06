@@ -772,7 +772,7 @@ export function executeTrade(state: GameState, trade: TradeOffer): GameState {
     s = updatePlayer(s, trade.toPlayerId, { getOutOfJailCards: to.getOutOfJailCards + cardsToTo })
   }
 
-  return addLog(s, trade.fromPlayerId, `Trade completed between ${from.name} and ${to.name}`, 'trade')
+  return addLog(s, trade.fromPlayerId, `Trade accepted! ${from.name} and ${to.name} swapped assets`, 'trade')
 }
 
 // Mortgage interest the creditor owes the bank when inheriting a mortgaged asset (10%).

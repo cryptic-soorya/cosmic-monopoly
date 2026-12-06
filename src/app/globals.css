@@ -27,7 +27,7 @@
   --animate-twinkle-c: twinkle 7s ease-in-out infinite;
   --animate-nebula: nebula-drift 140s linear infinite;
   --animate-feed-in: feed-in 0.35s ease-out;
-  --animate-toast: toast-life 4.5s ease-out forwards;
+  --animate-toast: toast-life 9s ease-out forwards;
   --animate-ring: pulse-ring 1.8s ease-out infinite;
   --animate-float: float 6s ease-in-out infinite;
 }

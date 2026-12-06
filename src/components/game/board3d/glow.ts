@@ -24,3 +24,24 @@ export function glowTexture(): THREE.CanvasTexture {
   cached.colorSpace = THREE.SRGBColorSpace
   return cached
 }
+
+let beamCached: THREE.CanvasTexture | null = null
+
+/** A vertical fade (opaque at the bottom, transparent at the top) for light beams. */
+export function beamTexture(): THREE.CanvasTexture {
+  if (beamCached) return beamCached
+  const canvas = document.createElement('canvas')
+  canvas.width = 4
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('2D canvas unavailable')
+  const g = ctx.createLinearGradient(0, 128, 0, 0)
+  g.addColorStop(0, 'rgba(255,255,255,0.9)')
+  g.addColorStop(0.5, 'rgba(255,255,255,0.25)')
+  g.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 4, 128)
+  beamCached = new THREE.CanvasTexture(canvas)
+  beamCached.colorSpace = THREE.SRGBColorSpace
+  return beamCached
+}

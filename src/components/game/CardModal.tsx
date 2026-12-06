@@ -8,7 +8,7 @@ import { cn } from '@/lib/cn'
 import { useUnseenLogEvent } from '@/hooks/useUnseenLogEvent'
 import { playerIndexOf, playerStyle } from './theme'
 
-const AUTO_DISMISS_S = 3.2
+const AUTO_DISMISS_S = 10
 const isCardDraw = (e: LogEntry) => e.card !== undefined
 
 const DECK = {
@@ -16,7 +16,7 @@ const DECK = {
   community: { label: 'Community Chest', accent: 'text-cosmic-ion', border: 'border-cosmic-ion/60', glow: 'shadow-[0_0_20px_rgb(6_182_212/0.4)]', glyph: '✦' },
 } as const
 
-// Pops up whenever anyone (human or bot) draws a card. Tap anywhere or wait ~3s to dismiss.
+// Pops up whenever anyone (human or bot) draws a card. Tap anywhere or wait ~10s to dismiss.
 export function CardModal({ state }: { state: GameState }) {
   const { entry, dismiss } = useUnseenLogEvent(state, isCardDraw)
   if (!entry?.card) return null

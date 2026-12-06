@@ -3,7 +3,7 @@
 import { memo } from 'react'
 import type { Player, Square } from '@/game/types'
 import { cn } from '@/lib/cn'
-import { GROUP_BG, fmtMoney, playerStyle, squareSide, squareToGrid, type Asset } from './theme'
+import { GROUP_BG, TOKEN_GLYPH, fmtMoney, playerStyle, squareSide, squareToGrid, type Asset } from './theme'
 import { TokenOrb } from './TokenOrb'
 
 export interface Occupant {
@@ -15,6 +15,8 @@ interface SquareTileProps {
   square: Square
   asset?: Asset
   ownerIndex: number
+  /** the owner, for the solid flag badge (colour alone was too easy to confuse with the group bands) */
+  ownerPlayer?: Player
   occupants: Occupant[]
   currentId: string | null
   /** current rent on an owned, unmortgaged tile; replaces the price */
@@ -45,7 +47,16 @@ const SIDE_LAYOUT: Record<string, string> = {
   corner: 'flex-col',
 }
 
-function SquareTileBase({ square, asset, ownerIndex, occupants, currentId, rent, selected, potValue, onSelect }: SquareTileProps) {
+// Thick solid bar hugging the edge that faces away from the board's centre
+const OWNER_STRIP: Record<string, string> = {
+  bottom: 'inset-x-0 bottom-0 h-[5px]',
+  top: 'inset-x-0 top-0 h-[5px]',
+  left: 'inset-y-0 left-0 w-[5px]',
+  right: 'inset-y-0 right-0 w-[5px]',
+  corner: 'inset-x-0 bottom-0 h-[5px]',
+}
+
+function SquareTileBase({ square, asset, ownerIndex, ownerPlayer, occupants, currentId, rent, selected, potValue, onSelect }: SquareTileProps) {
   const side = squareSide(square.index)
   const { row, col } = squareToGrid(square.index)
   const isProperty = asset && 'colorGroup' in asset
@@ -66,9 +77,17 @@ function SquareTileBase({ square, asset, ownerIndex, occupants, currentId, rent,
         SIDE_LAYOUT[side],
         owner && `${owner.tint} ring-1 ring-inset ${owner.ring}`,
         selected && 'z-10 scale-[1.06] border-white shadow-[var(--glow-nebula)]',
-        asset?.isMortgaged && 'opacity-45 saturate-50',
+        asset?.isMortgaged && 'saturate-50',
       )}
     >
+      {/* solid owner strip on the outer edge, away from the colour band */}
+      {owner && (
+        <span className={cn('pointer-events-none absolute z-[1]', owner.dot, OWNER_STRIP[side])} />
+      )}
+      {/* mortgaged: hatched overlay instead of fading the tile, so the owner stays readable */}
+      {asset?.isMortgaged && (
+        <span className="pointer-events-none absolute inset-0 z-[1] bg-[repeating-linear-gradient(135deg,transparent_0_4px,rgb(0_0_0/0.5)_4px_8px)]" />
+      )}
       {isProperty && (
         <span className={cn('relative flex shrink-0 items-center justify-center gap-px', GROUP_BG[asset.colorGroup], vertical ? 'w-[24%] flex-col' : 'h-[24%]')}>
           {buildings === 5 ? (
@@ -95,7 +114,19 @@ function SquareTileBase({ square, asset, ownerIndex, occupants, currentId, rent,
         ) : (
           <span className="font-mono text-[clamp(5.5px,0.62vw,9px)] text-cosmic-star">{fmtMoney(asset.price)}</span>
         ))}
-        {asset?.isMortgaged && <span className="font-mono text-[6px] uppercase text-cosmic-danger">mortgaged</span>}
+        {asset?.isMortgaged && (
+          <span className="relative z-[2] rounded-sm bg-cosmic-danger px-0.5 font-mono text-[clamp(5px,0.55vw,8px)] font-bold uppercase leading-tight text-white">
+            mortgaged
+          </span>
+        )}
+        {owner && ownerPlayer && (
+          <span
+            title={`Owned by ${ownerPlayer.name}`}
+            className={cn('absolute right-px top-px z-[2] grid size-[clamp(8px,1vw,14px)] place-items-center rounded-full font-bold leading-none text-cosmic-void text-[clamp(5px,0.6vw,9px)]', owner.dot)}
+          >
+            {TOKEN_GLYPH[ownerPlayer.token]}
+          </span>
+        )}
 
         {occupants.length > 0 && (
           <span className="absolute inset-x-0 bottom-0.5 flex flex-wrap items-center justify-center gap-px">

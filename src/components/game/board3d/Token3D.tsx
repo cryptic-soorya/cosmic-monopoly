@@ -5,7 +5,7 @@ import { useFrame } from '@react-three/fiber'
 import gsap from 'gsap'
 import * as THREE from 'three'
 import type { Player } from '@/game/types'
-import { TILE_HEIGHT, forwardPath, shouldWalk, squarePose, tokenSlot } from './layout'
+import { DICE_SETTLE, TILE_HEIGHT, forwardPath, shouldWalk, squarePose, tokenSlot } from './layout'
 import { playerColor, type CosmicPalette } from './palette'
 import { glowTexture } from './glow'
 
@@ -18,11 +18,15 @@ interface Token3DProps {
   active: boolean
   palette: CosmicPalette
   reducedMotion: boolean
+  /** increments on every roll: a move that follows a roll waits for the dice to land */
+  rollCount: number
+  /** told when this token starts (true) / finishes (false) a walk or jump, so the camera can follow */
+  onMotion?: (playerId: string, moving: boolean) => void
 }
 
 const REST_Y = TILE_HEIGHT + 0.3 // orb hovers above the tile
-const HOP_HEIGHT = 0.7
-const STEP_TIME = 0.28 // seconds per square while walking
+const HOP_HEIGHT = 0.9
+const STEP_TIME = 0.6 // seconds per square while walking
 const TRAIL = 10 // afterimages in the motion trail
 
 /** Where a token should stand on a square. Jailed players sit in the inner "cell" corner of Jail. */
@@ -41,13 +45,15 @@ function standPoint(square: number, slot: number, inJail: boolean): THREE.Vector
  * If a newer state arrives mid-hop, we kill the old timeline and continue from the current spot,
  * so animation can never fall behind or block the game.
  */
-export function Token3D({ player, index, slot, active, palette, reducedMotion }: Token3DProps) {
+export function Token3D({ player, index, slot, active, palette, reducedMotion, rollCount, onMotion }: Token3DProps) {
   const color = playerColor(palette, index)
   const root = useRef<THREE.Group>(null) // moved by GSAP (hops)
   const bob = useRef<THREE.Group>(null) // moved by useFrame (idle float)
   const ring = useRef<THREE.Mesh>(null)
   const shown = useRef(player.position) // the square the orb is visibly on
   const timeline = useRef<gsap.core.Timeline | null>(null)
+  const seenRoll = useRef(rollCount)
+  const rolledAt = useRef(0) // performance.now() of the latest roll, so a re-run doesn't restart the wait
   const halo = useMemo(() => glowTexture(), [])
   // Motion trail: remember the last few positions and draw fading glows there.
   // (Our own version instead of drei's <Trail>, which starts its ribbon at the world origin
@@ -64,24 +70,38 @@ export function Token3D({ player, index, slot, active, palette, reducedMotion }:
     const target = player.position
     const end = standPoint(target, slot, player.inJail)
     timeline.current?.kill()
+    g.userData.moving = false
+
+    if (rollCount !== seenRoll.current) { seenRoll.current = rollCount; rolledAt.current = performance.now() }
 
     if (reducedMotion) {
       g.position.copy(end)
       shown.current = target
+      onMotion?.(player.id, false)
       return
     }
 
-    const tl = gsap.timeline()
-    timeline.current = tl
     const from = shown.current
+    const travels = from !== target
+    // A move that follows a roll waits for the dice to land (minus however long we've already waited)
+    const waited = (performance.now() - rolledAt.current) / 1000
+    const wait = travels ? Math.max(0, DICE_SETTLE - waited) : 0
 
-    if (from === target) {
+    const tl = gsap.timeline({
+      delay: wait,
+      onStart: () => { g.userData.moving = travels },
+      onComplete: () => { g.userData.moving = false; onMotion?.(player.id, false) },
+    })
+    timeline.current = tl
+    onMotion?.(player.id, travels) // true while the dice are in the air too: the camera shouldn't jump ahead
+
+    if (!travels) {
       // same square, slot changed (someone arrived/left) → small slide
       tl.to(g.position, { x: end.x, y: end.y, z: end.z, duration: 0.3, ease: 'power2.out' })
     } else if (shouldWalk(from, target)) {
-      // walk square by square: each hop = flat move + an up-then-down arc
+      // walk square by square: each hop = flat move + an up-then-down arc + a little landing squash
       const path = forwardPath(from, target)
-      const step = Math.min(STEP_TIME, 2.6 / path.length) // long walks speed up a bit
+      const step = Math.min(STEP_TIME, 7.5 / path.length) // long walks speed up a bit
       path.forEach((sq, n) => {
         const last = n === path.length - 1
         const p = last ? end : standPoint(sq, 0, false)
@@ -89,18 +109,22 @@ export function Token3D({ player, index, slot, active, palette, reducedMotion }:
         tl.to(g.position, { x: p.x, z: p.z, duration: step, ease: 'none', onComplete: () => { shown.current = sq } }, at)
         tl.to(g.position, { y: REST_Y + HOP_HEIGHT, duration: step / 2, ease: 'power2.out' }, at)
         tl.to(g.position, { y: REST_Y, duration: step / 2, ease: 'power2.in' }, at + step / 2)
+        if (!last) tl.fromTo(g.scale, { x: 1.14, y: 0.8, z: 1.14 }, { x: 1, y: 1, z: 1, duration: 0.14, ease: 'power2.out', immediateRender: false }, at + step)
       })
     } else {
       // teleport-style jump (Go To Jail, card moves, moving back): one big arc
-      tl.to(g.position, { x: end.x, z: end.z, duration: 0.75, ease: 'power2.inOut', onComplete: () => { shown.current = target } }, 0)
-      tl.to(g.position, { y: REST_Y + 3, duration: 0.375, ease: 'power2.out' }, 0)
-      tl.to(g.position, { y: REST_Y, duration: 0.375, ease: 'bounce.out' }, 0.375)
+      tl.to(g.position, { x: end.x, z: end.z, duration: 0.9, ease: 'power2.inOut', onComplete: () => { shown.current = target } }, 0)
+      tl.to(g.position, { y: REST_Y + 3, duration: 0.45, ease: 'power2.out' }, 0)
+      tl.to(g.position, { y: REST_Y, duration: 0.45, ease: 'bounce.out' }, 0.45)
     }
-    // a little squash on landing
-    tl.fromTo(g.scale, { x: 1.25, y: 0.75, z: 1.25 }, { x: 1, y: 1, z: 1, duration: 0.35, ease: 'elastic.out(1, 0.4)' })
+    // landing squash (immediateRender: false → the orb isn't squashed while it waits for the dice)
+    tl.fromTo(g.scale, { x: 1.25, y: 0.75, z: 1.25 }, { x: 1, y: 1, z: 1, duration: 0.35, ease: 'elastic.out(1, 0.4)', immediateRender: false })
 
-    return () => { tl.kill() }
-  }, [player.position, player.inJail, slot, reducedMotion])
+    return () => { tl.kill(); g.userData.moving = false }
+  }, [player.position, player.inJail, slot, reducedMotion]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // If this token disappears mid-move, don't leave the camera waiting for it
+  useEffect(() => () => onMotion?.(player.id, false), []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bankruptcy: the orb implodes
   useEffect(() => {
@@ -147,7 +171,7 @@ export function Token3D({ player, index, slot, active, palette, reducedMotion }:
         <spriteMaterial map={halo} color={color} blending={THREE.AdditiveBlending} depthWrite={false} transparent toneMapped={false} />
       </sprite>
     ))}
-    <group ref={root} position={initial}>
+    <group ref={root} name={`token-${player.id}`} position={initial}>
       <group ref={bob}>
         <mesh>
           <sphereGeometry args={[0.17, 32, 32]} />

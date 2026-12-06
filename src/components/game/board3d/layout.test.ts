@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { squareToGrid } from '../theme'
 import {
-  BOARD, CORNER, HALF, TILE, azimuthForSquare, dieRotationFor, forwardPath, shortestAngle,
+  BOARD, CORNER, DICE_SETTLE, HALF, TILE, azimuthForPoint, azimuthForSquare, dieRotationFor, forwardPath, shortestAngle,
   shouldWalk, squarePose, tokenSlot,
 } from './layout'
 
@@ -127,5 +127,28 @@ describe('camera helpers', () => {
   it('takes the short way round', () => {
     close(shortestAngle(3, -3) - 3, 2 * Math.PI - 6)
     close(shortestAngle(0, Math.PI / 2), Math.PI / 2)
+  })
+})
+
+describe('azimuthForPoint', () => {
+  it('looks from outside the ring toward each side, matching the per-side azimuths', () => {
+    close(azimuthForPoint(0, 5), 0) // bottom row → camera on +z
+    close(azimuthForPoint(-5, 0), -Math.PI / 2) // left
+    close(Math.abs(azimuthForPoint(0, -5)), Math.PI) // top
+    close(azimuthForPoint(5, 0), Math.PI / 2) // right
+  })
+
+  it('varies continuously around a corner instead of snapping', () => {
+    const a = squarePose(9), b = squarePose(10), c = squarePose(11) // either side of the Jail corner
+    const steps = [azimuthForPoint(a.x, a.z), azimuthForPoint(b.x, b.z), azimuthForPoint(c.x, c.z)]
+    expect(Math.abs(steps[1] - steps[0])).toBeLessThan(0.5)
+    expect(Math.abs(steps[2] - steps[1])).toBeLessThan(0.5)
+  })
+})
+
+describe('DICE_SETTLE', () => {
+  it('is long enough for the dice throw but short enough not to stall play', () => {
+    expect(DICE_SETTLE).toBeGreaterThan(1)
+    expect(DICE_SETTLE).toBeLessThan(2.5)
   })
 })

@@ -17,6 +17,8 @@ import { AuctionModal } from './AuctionModal'
 import { TradeModal } from './TradeModal'
 import { ErrorToast } from './ErrorToast'
 import { CardModal } from './CardModal'
+import { AssetsModal } from './AssetsModal'
+import { TradeResultModal } from './TradeResultModal'
 import { BankruptcyOverlay } from './BankruptcyOverlay'
 import { EventToasts } from './EventToasts'
 import { RotateHint } from './RotateHint'
@@ -56,6 +58,7 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
 
   const [selected, setSelected] = useState<number | null>(null)
   const [tradeOpen, setTradeOpen] = useState(false)
+  const [assetsOpen, setAssetsOpen] = useState(false)
   const [forcedDice, setForcedDice] = useState<[number, number] | null>(null)
   // 3D is the main view; 2D stays as a lightweight fallback (older devices, quick reading)
   const [view, setView] = useState<'3d' | '2d'>('3d')
@@ -132,6 +135,9 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
                   </CosmicButton>
                 </>
               )}
+              <CosmicButton variant="plasma" size="sm" disabled={state.phase !== 'playing' || (!!online && (!viewer || viewer.isBankrupt))} onClick={() => setAssetsOpen(true)}>
+                Assets
+              </CosmicButton>
               <CosmicButton variant="ghost" size="sm" disabled={state.phase !== 'playing' || !viewer || viewer.isBankrupt} onClick={() => setTradeOpen(true)}>
                 Trade
               </CosmicButton>
@@ -144,6 +150,9 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
                   ×{n}
                 </CosmicButton>
               ))}
+              <CosmicButton variant="plasma" size="sm" disabled={state.phase !== 'playing' || (!!online && (!viewer || viewer.isBankrupt))} onClick={() => setAssetsOpen(true)}>
+                Assets
+              </CosmicButton>
               <CosmicButton variant="ghost" size="sm" disabled={state.phase !== 'playing'} onClick={() => setTradeOpen(true)}>
                 Trade
               </CosmicButton>
@@ -191,7 +200,12 @@ export function Arena({ state, online }: { state: GameState; online?: OnlineSess
       {state.turnPhase === 'auction' && <AuctionModal state={state} onAct={dispatch} viewerId={online?.viewerId} />}
       <TradeModal state={state} proposerId={actingId} open={tradeOpen} onClose={() => setTradeOpen(false)} onAct={dispatch} viewerId={online?.viewerId} />
 
+      {assetsOpen && state.phase === 'playing' && (
+        <AssetsModal state={state} playerId={actingId} legal={legal} onAct={action => dispatch(actingId, action)} onClose={() => setAssetsOpen(false)} />
+      )}
+
       <CardModal state={state} />
+      <TradeResultModal state={state} />
 
       {state.phase === 'game_over' && (
         <GameOverSummary

@@ -9,6 +9,7 @@ import type { Asset } from '../theme'
 import { TILE_HEIGHT, squarePose } from './layout'
 import { makeTileTexture } from './tileTexture'
 import { playerColor, type CosmicPalette } from './palette'
+import { beamTexture } from './glow'
 
 interface BoardSquareProps {
   square: Square
@@ -67,7 +68,7 @@ function BoardSquareBase({ square, asset, ownerIndex, selected, pot, rent, palet
     const g = group.current
     const m = baseMat.current
     if (!g || !m) return
-    const lift = selected ? 0.16 : hovered ? 0.08 : 0
+    const lift = selected ? 0.22 : hovered ? 0.08 : 0
     g.position.y = THREE.MathUtils.damp(g.position.y, lift, 10, dt)
     flash.current = Math.max(0, flash.current - dt * 0.8)
     const target = owner ? 0.07 + flash.current * 1.4 : 0
@@ -102,11 +103,33 @@ function BoardSquareBase({ square, asset, ownerIndex, selected, pot, rent, palet
             metalness={0.35}
             roughness={0.55}
             transparent={mortgaged}
-            opacity={mortgaged ? 0.45 : 1}
+            opacity={mortgaged ? 0.7 : 1}
           />
-          {/* crisp outline: owner colour if owned, white when selected */}
-          {(owner || selected) && <Edges color={selected ? 'white' : owner ?? undefined} lineWidth={selected ? 2 : 1.5} />}
+          {/* crisp outline in the owner's colour (the selection has its own, much brighter marker below) */}
+          {owner && <Edges color={owner} lineWidth={1.5} />}
         </mesh>
+
+        {/* solid owner bar on the outer edge (local +z faces away from the board centre) */}
+        {owner && (
+          <mesh position={[0, TILE_HEIGHT + 0.03, d / 2 - 0.07]}>
+            <boxGeometry args={[w, 0.06, 0.14]} />
+            <meshBasicMaterial color={owner} toneMapped={false} />
+          </mesh>
+        )}
+
+        {/* mortgaged: a red cross over the tile */}
+        {mortgaged && (
+          <group position={[0, TILE_HEIGHT + 0.05, 0]}>
+            {[Math.PI / 4, -Math.PI / 4].map(r => (
+              <mesh key={r} rotation={[0, r, 0]}>
+                <boxGeometry args={[Math.min(w, d) * 1.25, 0.02, 0.05]} />
+                <meshBasicMaterial color={palette.danger} toneMapped={false} />
+              </mesh>
+            ))}
+          </group>
+        )}
+
+        {selected && <SelectionMarker width={w} depth={d} color={palette.ion} />}
 
         {/* printed label */}
         <mesh position={[0, TILE_HEIGHT + 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -130,6 +153,70 @@ function BoardSquareBase({ square, asset, ownerIndex, selected, pot, rent, palet
         {/* houses / hotel crystals growing out of the band */}
         {isProperty && <Buildings count={buildings} width={w} z={-d / 2 + bandDepth / 2} palette={palette} />}
       </group>
+    </group>
+  )
+}
+
+/**
+ * Makes the selected tile impossible to miss on a dark board: a glowing frame, a pulsing fill, a
+ * light beam rising from the tile and a bobbing arrow above it. WebGL ignores line widths above 1px,
+ * so the frame is built from thin boxes instead. Everything is unlit (meshBasicMaterial) so it
+ * stays bright regardless of the scene lighting, and it eases in via `appear`.
+ */
+function SelectionMarker({ width, depth, color }: { width: number; depth: number; color: THREE.Color }) {
+  const root = useRef<THREE.Group>(null)
+  const fill = useRef<THREE.MeshBasicMaterial>(null)
+  const beam = useRef<THREE.MeshBasicMaterial>(null)
+  const arrow = useRef<THREE.Mesh>(null)
+  const appear = useRef(0)
+  const beamMap = useMemo(() => beamTexture(), [])
+  const T = 0.07 // frame thickness
+  const Y = TILE_HEIGHT + 0.03
+
+  useFrame((state, dt) => {
+    appear.current = THREE.MathUtils.damp(appear.current, 1, 8, dt)
+    const t = state.clock.elapsedTime
+    const pulse = 0.5 + 0.5 * Math.sin(t * 3.2)
+    if (root.current) root.current.scale.set(1, appear.current, 1)
+    if (fill.current) fill.current.opacity = (0.14 + pulse * 0.14) * appear.current
+    if (beam.current) beam.current.opacity = (0.5 + pulse * 0.25) * appear.current
+    if (arrow.current) {
+      arrow.current.position.y = 1.5 + Math.sin(t * 2.6) * 0.14
+      arrow.current.rotation.y = t * 1.6
+    }
+  })
+
+  const edge = (x: number, z: number, w: number, d: number, key: string) => (
+    <mesh key={key} position={[x, Y, z]}>
+      <boxGeometry args={[w, 0.04, d]} />
+      <meshBasicMaterial color={color} toneMapped={false} />
+    </mesh>
+  )
+
+  return (
+    <group ref={root}>
+      {edge(0, -depth / 2 + T / 2, width, T, 'n')}
+      {edge(0, depth / 2 - T / 2, width, T, 's')}
+      {edge(-width / 2 + T / 2, 0, T, depth, 'w')}
+      {edge(width / 2 - T / 2, 0, T, depth, 'e')}
+
+      {/* pulsing wash over the whole tile */}
+      <mesh position={[0, TILE_HEIGHT + 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[width, depth]} />
+        <meshBasicMaterial ref={fill} color={color} transparent opacity={0.2} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+      </mesh>
+
+      {/* beam of light */}
+      <mesh position={[0, TILE_HEIGHT + 1.0, 0]}>
+        <cylinderGeometry args={[Math.min(width, depth) * 0.32, Math.min(width, depth) * 0.42, 2, 24, 1, true]} />
+        <meshBasicMaterial ref={beam} map={beamMap} color={color} transparent opacity={0.6} side={THREE.DoubleSide} depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
+      </mesh>
+
+      {/* a little diamond floating above, pointing down at the tile */}
+      <mesh ref={arrow} position={[0, 1.5, 0]} rotation={[Math.PI, 0, 0]}>
+        <coneGeometry args={[0.14, 0.32, 4]} />
+        <meshBasicMaterial color={color} toneMapped={false} />
+      </mesh>
     </group>
   )
 }

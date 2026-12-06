@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { Stars } from '@react-three/drei'
 import * as THREE from 'three'
@@ -50,6 +50,11 @@ export default function Board3D({ state, selectedSquare, onSelectSquare, childre
   const [follow, setFollow] = useState(true)
   const [resetKey, setResetKey] = useState(0)
   const [contextLost, setContextLost] = useState(false)
+  // Which tokens are mid-walk (or waiting for the dice to land). The camera follows / holds back on this.
+  const [moving, setMoving] = useState<Record<string, boolean>>({})
+  const onMotion = useCallback((id: string, isMoving: boolean) => {
+    setMoving(prev => (!!prev[id] === isMoving ? prev : { ...prev, [id]: isMoving }))
+  }, [])
 
   // A lost GPU context can't be drawn into. Throwing while rendering hands over to Arena's error boundary,
   // which keeps the game going on the 2D board.
@@ -123,6 +128,8 @@ export default function Board3D({ state, selectedSquare, onSelectSquare, childre
               active={index === state.currentPlayerIndex && state.phase === 'playing'}
               palette={palette}
               reducedMotion={reducedMotion}
+              rollCount={rollCount}
+              onMotion={onMotion}
             />
           ))}
 
@@ -136,6 +143,8 @@ export default function Board3D({ state, selectedSquare, onSelectSquare, childre
             follow={follow}
             reducedMotion={reducedMotion}
             resetKey={resetKey}
+            tokenId={current.id}
+            busy={!!moving[current.id]}
           />
         </Canvas>
 

@@ -19,7 +19,11 @@ import {
 const MAX_CHAT_LENGTH = 500
 
 // Pacing and timeouts. Bots move one step per BOT_STEP_MS so humans can follow what happened.
-export const BOT_STEP_MS = 800
+export const BOT_STEP_MS = 2000
+// After a bot's move the board animates the dice (~1.5s) and hops the token square by square.
+// Keep the bot's next step waiting until that has finished (must match Token3D's pacing).
+export const BOT_DICE_MS = 1500
+export const BOT_HOP_MS = 600
 // A dropped human keeps their seat. In a running game a bot plays it after this grace period
 // (the human reclaims it by reconnecting); in the lobby the seat is freed instead.
 export const TAKEOVER_GRACE_MS = 30_000
@@ -275,6 +279,7 @@ export default class GameRoom implements Party.Server {
     if (!state || state.phase !== 'playing' || state.pausedAt || !this.anyConnection()) return
 
     this.requestTradeAdvice(state)
+    if (now < this.botHoldUntil) return // the last mover's token is still hopping across the board
     const move = chooseBotMove(state, id => this.isAutopiloted(id, now), { tradeAdvice: this.adviceFor })
     if (!move) return
 
@@ -289,7 +294,19 @@ export default class GameRoom implements Party.Server {
     if (!result.ok) return // can't happen (the policy only picks legal moves); the next tick retries
     this.gameState = result.state
     this.broadcast({ type: 'ACTION_RESULT', action: move.action, newState: this.gameState })
+    this.holdForMovement(state, result.state, move.playerId, now)
   }
+
+  private holdForMovement(before: GameState, after: GameState, playerId: string, now: number) {
+    const from = before.players.find(p => p.id === playerId)?.position
+    const to = after.players.find(p => p.id === playerId)?.position
+    if (from === undefined || to === undefined || from === to) return
+    const squares = Math.min(12, (((to - from) % 40) + 40) % 40)
+    this.botHoldUntil = now + BOT_DICE_MS + squares * BOT_HOP_MS
+  }
+
+  /** Wall-clock moment before which no bot may act, so a token can finish hopping across the board. */
+  private botHoldUntil = 0
 
   private adviceFor = (tradeId: string) => this.tradeAdvice.get(tradeId)
 
@@ -359,7 +376,7 @@ export default class GameRoom implements Party.Server {
         }
       }
       if (this.anyConnection() && chooseBotMove(state, id => this.isAutopiloted(id, now), { tradeAdvice: this.adviceFor })) {
-        wake = Math.min(wake, now + BOT_STEP_MS)
+        wake = Math.min(wake, Math.max(now + BOT_STEP_MS, this.botHoldUntil))
       }
     }
     return Math.max(wake, now + 1)

@@ -75,15 +75,26 @@ function Die({ value, spot, rollCount, palette, reducedMotion, delay }: {
     }
     lastRoll.current = rollCount
 
-    // Tumble: start high & off to the side, spin several full turns, land exactly on `value`.
+    // Throw: the die lifts off from wherever it rests, arcs toward the board centre, drops back and
+    // settles with two shrinking bounces. Nothing is teleported, so it always looks like one motion.
     // Adding whole turns (2π·n) to the final angles never changes which face ends up on top.
-    const turns = () => Math.PI * 2 * (2 + Math.floor(Math.random() * 2))
+    const TAU = Math.PI * 2
+    g.rotation.x %= TAU; g.rotation.y %= TAU; g.rotation.z %= TAU // same orientation, smaller numbers
+    const spin = () => TAU * (2 + Math.floor(Math.random() * 2)) * (Math.random() < 0.5 ? -1 : 1)
+    const toward = spot[0] < 0 ? 1 : -1 // dice drift toward each other mid-air, then part again
     const tl = gsap.timeline({ delay })
-    tl.set(g.position, { x: spot[0] - 2.2, y: REST_Y + 3.2, z: spot[1] + 1.4 })
-    tl.set(g.rotation, { x: rx - turns(), y: yaw - turns(), z: rz + turns() })
-    tl.to(g.position, { x: spot[0], z: spot[1], duration: 0.9, ease: 'power2.out' }, 0)
-    tl.to(g.position, { y: REST_Y, duration: 0.9, ease: 'bounce.out' }, 0)
-    tl.to(g.rotation, { x: rx, y: yaw, z: rz, duration: 1.0, ease: 'power3.out' }, 0)
+    // flight path (x/z)
+    tl.to(g.position, { x: spot[0] + toward * 0.7, z: spot[1] - 1.1, duration: 0.45, ease: 'sine.out' }, 0)
+    tl.to(g.position, { x: spot[0], z: spot[1], duration: 0.5, ease: 'sine.inOut' }, 0.45)
+    // height: up → fall → bounce → tiny bounce
+    tl.to(g.position, { y: REST_Y + 2.2, duration: 0.45, ease: 'power2.out' }, 0)
+    tl.to(g.position, { y: REST_Y, duration: 0.5, ease: 'power2.in' }, 0.45)
+    tl.to(g.position, { y: REST_Y + 0.4, duration: 0.17, ease: 'power2.out' }, 0.95)
+    tl.to(g.position, { y: REST_Y, duration: 0.17, ease: 'power2.in' }, 1.12)
+    tl.to(g.position, { y: REST_Y + 0.1, duration: 0.07, ease: 'power2.out' }, 1.29)
+    tl.to(g.position, { y: REST_Y, duration: 0.07, ease: 'power2.in' }, 1.36)
+    // spin: fast while airborne, easing into the final face
+    tl.to(g.rotation, { x: rx + spin(), y: yaw + spin(), z: rz + spin(), duration: 1.3, ease: 'power2.out' }, 0)
     return () => { tl.kill() }
   }, [rollCount, value, spot, palette, reducedMotion, delay])
 

@@ -209,7 +209,8 @@ function reduceAction(
       if (!trade || trade.id !== action.tradeId) return fail('No such trade')
       if (trade.toPlayerId !== playerId) return fail('Only the recipient can respond')
       if (action.response === 'reject') {
-        const s = addLog({ ...state, activeTrade: null }, playerId, `${actor.name} rejects the trade`, 'trade')
+        const from = state.players.find(p => p.id === trade.fromPlayerId)
+        const s = addLog({ ...state, activeTrade: null }, playerId, `${actor.name} said NO to ${from?.name ?? 'the'} trade offer`, 'trade')
         return ok(s)
       }
       const invalid = validateTrade(state, trade)
@@ -220,7 +221,7 @@ function reduceAction(
 
     case 'CANCEL_TRADE': {
       if (!state.activeTrade || state.activeTrade.fromPlayerId !== playerId) return fail('No trade of yours to cancel')
-      return ok({ ...state, activeTrade: null })
+      return ok(addLog({ ...state, activeTrade: null }, playerId, `${actor.name} withdrew the trade offer`, 'trade'))
     }
   }
 }

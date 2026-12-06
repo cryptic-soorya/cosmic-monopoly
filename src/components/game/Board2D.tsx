@@ -36,6 +36,7 @@ export function Board2D({ state, selectedSquare, onSelectSquare, children }: Boa
               square={square}
               asset={asset}
               ownerIndex={playerIndexOf(state, asset?.ownerId ?? null)}
+              ownerPlayer={state.players.find(p => p.id === asset?.ownerId)}
               occupants={occupantsBySquare.get(square.index) ?? []}
               currentId={currentId}
               rent={square.propertyId ? getRentNow(state, square.propertyId) : null}
